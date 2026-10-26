@@ -15,7 +15,12 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from db import Base
+from enum import StrEnum
 
+class FoodSource(StrEnum):
+    MANUAL = "manual"
+    OPENFOODFACTS = "openfoodfacts"
+    USDA = "usda"
 
 class FoodItem(Base):
     __tablename__ = "food_item"
