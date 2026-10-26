@@ -1,12 +1,12 @@
 from typing import Annotated
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from db import get_db
 from models import FoodItem, FoodSource
-from schemas import FoodItemCreate, FoodItemOut
+from schemas import FoodItemCreate, FoodItemOut, FoodItemUpdate
 
 app = FastAPI()
 
@@ -33,7 +33,20 @@ def create_food_item(food_item: FoodItemCreate, db: SessionDep, user_id: Current
     return db_food_item
 
 @app.get("/api/foods", response_model=list[FoodItemOut])
-def list_food_items(db: SessionDep):
-    stmt = select(FoodItem).order_by(FoodItem.name.asc())
+def list_food_items(db: SessionDep, user_id: CurrentUserId):
+    stmt = select(FoodItem).where(FoodItem.user_id == user_id).order_by(FoodItem.name.asc())
     result = db.execute(stmt)
     return result.scalars().all()
+
+@app.patch("/api/foods/{food_id}", response_model=FoodItemOut)
+def update_food_item(food_id: int, changes: FoodItemUpdate, db: SessionDep, user_id: CurrentUserId):
+    food_item = db.get(FoodItem, food_id)
+    if food_item is None or food_item.user_id != user_id: # only edit your manual added foods
+        raise HTTPException(status_code=404, detail="Food not found")
+
+    for field, value in changes.model_dump(exclude_unset=True).items():
+        setattr(food_item, field, value)
+
+    db.commit()
+    db.refresh(food_item)
+    return food_item

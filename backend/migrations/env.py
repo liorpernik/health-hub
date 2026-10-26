@@ -13,8 +13,10 @@ from db import Base
 # access to the values within the .ini file in use.
 config = context.config
 
-# Same database as the app. "%" is doubled because the .ini parser treats it as special.
-config.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL"].replace("%", "%%"))
+# Same database as the app, unless the caller (the test setup) already chose one.
+# "%" is doubled because the .ini parser treats it as special.
+if not config.get_main_option("sqlalchemy.url"):
+    config.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL"].replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
