@@ -1,12 +1,20 @@
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException
-from sqlalchemy import select
+from fastapi import Depends, FastAPI, HTTPException, Query
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from db import get_db
-from models import FoodItem, FoodSource
-from schemas import FoodItemCreate, FoodItemOut, FoodItemUpdate
+from models import FoodItem, FoodSource, LogEntry, Recipe, RecipeComponent
+from schemas import (
+    FoodItemCreate,
+    FoodItemOut,
+    FoodItemUpdate,
+    RecipeComponentIn,
+    RecipeCreate,
+    RecipeOut,
+    RecipeUpdate,
+)
 
 app = FastAPI()
 
@@ -21,7 +29,11 @@ def hello():
 def get_current_user_id() -> int:
     return 1  # TODO: read the user from the login token
 
+
 CurrentUserId = Annotated[int, Depends(get_current_user_id)]
+
+
+# ---------- Foods ----------
 
 
 @app.post("/api/foods", response_model=FoodItemOut, status_code=201)
@@ -32,21 +44,187 @@ def create_food_item(food_item: FoodItemCreate, db: SessionDep, user_id: Current
     db.refresh(db_food_item)
     return db_food_item
 
+
 @app.get("/api/foods", response_model=list[FoodItemOut])
 def list_food_items(db: SessionDep, user_id: CurrentUserId):
     stmt = select(FoodItem).where(FoodItem.user_id == user_id).order_by(FoodItem.name.asc())
-    result = db.execute(stmt)
-    return result.scalars().all()
+    return db.scalars(stmt).all()
+
+
+@app.get("/api/foods/search", response_model=list[FoodItemOut])
+def search_food_items(query: Annotated[str, Query(min_length=1)], db: SessionDep, user_id: CurrentUserId):
+    stmt = (
+        select(FoodItem)
+        .where(
+            or_(FoodItem.user_id == user_id, FoodItem.user_id.is_(None)),  # yours or shared
+            FoodItem.name.ilike(f"%{query}%"),
+        )
+        .order_by(FoodItem.name.asc())
+        .limit(20)
+    )
+    return db.scalars(stmt).all()
+
+
+@app.get("/api/foods/{food_id}", response_model=FoodItemOut)
+def get_food_item(food_id: int, db: SessionDep, user_id: CurrentUserId):
+    food_item = db.get(FoodItem, food_id)
+    if food_item is None or food_item.user_id != user_id:
+        raise HTTPException(status_code=404, detail="Food not found")
+    return food_item
+
 
 @app.patch("/api/foods/{food_id}", response_model=FoodItemOut)
 def update_food_item(food_id: int, changes: FoodItemUpdate, db: SessionDep, user_id: CurrentUserId):
     food_item = db.get(FoodItem, food_id)
-    if food_item is None or food_item.user_id != user_id: # only edit your manual added foods
+    if food_item is None or food_item.user_id != user_id:  # only your own manual foods
         raise HTTPException(status_code=404, detail="Food not found")
 
-    for field, value in changes.model_dump(exclude_unset=True).items():
+    updates = changes.model_dump(exclude_unset=True)
+    # Lines stored as "3 servings" need serving_g to be calculated, so it can't be cleared while used.
+    if "serving_g" in updates and updates["serving_g"] is None:
+        used_in_servings = db.scalar(
+            select(exists().where(RecipeComponent.food_item_id == food_item.id, RecipeComponent.servings.is_not(None)))
+        ) or db.scalar(select(exists().where(LogEntry.food_item_id == food_item.id, LogEntry.servings.is_not(None))))
+        if used_in_servings:
+            raise HTTPException(status_code=409, detail="This food is used in servings, so it needs a serving size")
+
+    for field, value in updates.items():
         setattr(food_item, field, value)
 
     db.commit()
     db.refresh(food_item)
     return food_item
+
+
+@app.delete("/api/foods/{food_id}", status_code=204)
+def delete_food_item(food_id: int, db: SessionDep, user_id: CurrentUserId):
+    food_item = db.get(FoodItem, food_id)
+    if food_item is None or food_item.user_id != user_id:
+        raise HTTPException(status_code=404, detail="Food not found")
+
+    # Deleting a food that recipes or past logs point at would break them, so refuse.
+    used_in_recipe = db.scalar(select(exists().where(RecipeComponent.food_item_id == food_item.id)))
+    used_in_log = db.scalar(select(exists().where(LogEntry.food_item_id == food_item.id)))
+    if used_in_recipe or used_in_log:
+        raise HTTPException(status_code=409, detail="This food is used in a recipe or a logged day")
+
+    db.delete(food_item)
+    db.commit()
+
+
+# ---------- Recipes ----------
+
+
+def get_own_recipe(db: Session, user_id: int, recipe_id: int) -> Recipe:
+    """The caller's recipe that is not archived, or 404."""
+    recipe = db.get(Recipe, recipe_id)
+    if recipe is None or recipe.user_id != user_id or recipe.archived_at is not None:
+        raise HTTPException(status_code=404, detail="Recipe not found")
+    return recipe
+
+
+def check_components(
+    db: Session, user_id: int, components: list[RecipeComponentIn], recipe: Recipe | None = None
+) -> None:
+    """Raise 422 unless every component may be used. `recipe` is the one being edited (PATCH)."""
+    for component in components:
+        if component.food_item_id is not None:
+            food = db.get(FoodItem, component.food_item_id)
+            # Yours or shared (user_id None); someone else's looks the same as missing.
+            if food is None or food.user_id not in (user_id, None):
+                raise HTTPException(status_code=422, detail=f"Food {component.food_item_id} not found")
+            # "3 eggs" means 3 × serving_g, so the food must have a serving size.
+            if component.servings is not None and food.serving_g is None:
+                raise HTTPException(status_code=422, detail=f"'{food.name}' has no serving size; use grams")
+            continue
+
+        sub_recipe = db.get(Recipe, component.component_recipe_id)
+        if sub_recipe is None or sub_recipe.user_id != user_id or sub_recipe.archived_at is not None:
+            raise HTTPException(status_code=422, detail=f"Recipe {component.component_recipe_id} not found")
+        if recipe is not None and sub_recipe.id == recipe.id:
+            raise HTTPException(status_code=422, detail="A recipe can't contain itself")
+        # Rule A: one level only, so a recipe used as a component can't contain recipes itself.
+        has_sub_recipes = db.scalar(
+            select(
+                exists().where(
+                    RecipeComponent.recipe_id == sub_recipe.id,
+                    RecipeComponent.component_recipe_id.is_not(None),
+                )
+            )
+        )
+        if has_sub_recipes:
+            raise HTTPException(
+                status_code=422,
+                detail=f"'{sub_recipe.name}' already contains recipes; nesting is one level only",
+            )
+
+    # Rule B: a recipe that is already inside another recipe can't get recipes of its own.
+    adds_recipes = any(component.component_recipe_id is not None for component in components)
+    if recipe is not None and adds_recipes:
+        is_used_as_component = db.scalar(
+            select(exists().where(RecipeComponent.component_recipe_id == recipe.id))
+        )
+        if is_used_as_component:
+            raise HTTPException(
+                status_code=422,
+                detail="This recipe is used inside another recipe, so it can't contain recipes",
+            )
+
+
+@app.get("/api/recipes", response_model=list[RecipeOut])
+def list_recipes(db: SessionDep, user_id: CurrentUserId):
+    stmt = (
+        select(Recipe)
+        .where(Recipe.user_id == user_id, Recipe.archived_at.is_(None))
+        .order_by(Recipe.name.asc())
+    )
+    return db.scalars(stmt).all()
+
+
+@app.get("/api/recipes/{recipe_id}", response_model=RecipeOut)
+def get_recipe(recipe_id: int, db: SessionDep, user_id: CurrentUserId):
+    # Archived recipes are still readable here: old log entries point at them.
+    recipe = db.get(Recipe, recipe_id)
+    if recipe is None or recipe.user_id != user_id:
+        raise HTTPException(status_code=404, detail="Recipe not found")
+    return recipe
+
+
+@app.post("/api/recipes", response_model=RecipeOut, status_code=201)
+def create_recipe(recipe: RecipeCreate, db: SessionDep, user_id: CurrentUserId):
+    check_components(db, user_id, recipe.components)
+
+    db_recipe = Recipe(
+        **recipe.model_dump(exclude={"components"}),
+        user_id=user_id,
+        components=[RecipeComponent(**component.model_dump()) for component in recipe.components],
+    )
+    db.add(db_recipe)
+    db.commit()
+    db.refresh(db_recipe)
+    return db_recipe
+
+
+@app.patch("/api/recipes/{recipe_id}", response_model=RecipeOut)
+def update_recipe(recipe_id: int, changes: RecipeUpdate, db: SessionDep, user_id: CurrentUserId):
+    recipe = get_own_recipe(db, user_id, recipe_id)
+
+    for field, value in changes.model_dump(exclude_unset=True, exclude={"components"}).items():
+        setattr(recipe, field, value)
+
+    if changes.components is not None:
+        check_components(db, user_id, changes.components, recipe)
+        # Assigning a new list replaces it; delete-orphan removes the old rows.
+        recipe.components = [RecipeComponent(**component.model_dump()) for component in changes.components]
+
+    db.commit()
+    db.refresh(recipe)
+    return recipe
+
+
+@app.delete("/api/recipes/{recipe_id}", status_code=204)
+def delete_recipe(recipe_id: int, db: SessionDep, user_id: CurrentUserId):
+    # Archive instead of deleting, so past log entries and recipes that use it stay correct.
+    recipe = get_own_recipe(db, user_id, recipe_id)
+    recipe.archived_at = func.now()
+    db.commit()
