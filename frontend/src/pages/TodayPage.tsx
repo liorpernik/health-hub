@@ -17,7 +17,7 @@ export default function TodayPage() {
       <div className="empty">
         <p className="empty-title">Logging is coming next</p>
         <p>
-          Meanwhile, build your <Link to="/foods">food library</Link>.
+          Meanwhile, build your <Link to="/recipes">recipes</Link>.
         </p>
       </div>
     </>

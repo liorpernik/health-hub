@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { deleteFood } from "../api";
 import type { FieldError, Food } from "../types";
 
 // The text inside each input. Inputs always hold text, even number inputs,
@@ -85,9 +86,17 @@ function changedValuesToJson(current: FormValues, original: FormValues): Partial
 }
 
 // With `food`: edit that food (PATCH). Without: add a new one (POST).
-type Props = { open: boolean; food?: Food; onClose: () => void; onSaved: () => void };
+// `onSaved` gets the food as the API returned it, so a caller can use it right away.
+// `onDeleted` is only needed where deleting makes sense (edit mode).
+type Props = {
+  open: boolean;
+  food?: Food;
+  onClose: () => void;
+  onSaved: (food: Food) => void;
+  onDeleted?: () => void;
+};
 
-export default function FoodSheet({ open, food, onClose, onSaved }: Props) {
+export default function FoodSheet({ open, food, onClose, onSaved, onDeleted }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const isEditing = food !== undefined;
@@ -154,10 +163,28 @@ export default function FoodSheet({ open, food, onClose, onSaved }: Props) {
         setErrors([`Could not save (${response.status})`]);
         return;
       }
+      const savedFood: Food = await response.json();
       if (!isEditing) setFormValues(EMPTY_FORM_VALUES);
-      onSaved();
+      onSaved(savedFood);
     } catch {
       setErrors(["Could not reach the server"]);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!food || !onDeleted) return;
+    if (!window.confirm(`Delete "${food.name}"?`)) return;
+
+    setSaving(true);
+    setErrors([]);
+    try {
+      await deleteFood(food.id);
+      onDeleted();
+    } catch (error) {
+      // e.g. 409: "This food is used in a recipe or a logged day"
+      setErrors([error instanceof Error ? error.message : "Could not delete"]);
     } finally {
       setSaving(false);
     }
@@ -241,6 +268,12 @@ export default function FoodSheet({ open, food, onClose, onSaved }: Props) {
                 <li key={error}>{error}</li>
               ))}
             </ul>
+          )}
+
+          {isEditing && onDeleted && (
+            <button type="button" className="danger-link" onClick={handleDelete} disabled={saving}>
+              Delete food
+            </button>
           )}
         </form>
       </div>

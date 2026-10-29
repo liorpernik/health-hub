@@ -15,5 +15,41 @@ export type Food = {
   per_serving: Macros | null; // calculated by the backend; null without serving_g
 };
 
+// Matches RecipeComponentOut: a food in grams or servings, or another recipe in portions.
+export type RecipeComponent = {
+  id: number;
+  food_item_id: number | null;
+  amount_g: number | null;
+  component_recipe_id: number | null;
+  servings: number | null;
+  food_item: Food | null;
+  component_recipe: Recipe | null;
+  macros: Macros | null; // this line's total
+};
+
+// Matches RecipeOut.
+export type Recipe = {
+  id: number;
+  name: string;
+  description: string | null;
+  servings_count: number;
+  components: RecipeComponent[];
+  per_serving: Macros | null; // one portion
+};
+
+// What we send for one line (RecipeComponentIn): exactly one of these three shapes.
+export type RecipeComponentInput =
+  | { food_item_id: number; amount_g: number }
+  | { food_item_id: number; servings: number }
+  | { component_recipe_id: number; servings: number };
+
+// What we send to create a recipe (RecipeCreate); PATCH takes any part of it.
+export type RecipeInput = {
+  name: string;
+  description: string | null;
+  servings_count: number;
+  components: RecipeComponentInput[];
+};
+
 // One entry of FastAPI's 422 response: which field failed, and why.
 export type FieldError = { loc: (string | number)[]; msg: string };

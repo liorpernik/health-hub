@@ -1,7 +1,6 @@
 import { BrowserRouter, Outlet, Route, Routes } from "react-router";
 import BottomNav from "./components/BottomNav";
-import FoodsPage from "./pages/FoodsPage";
-import MealsPage from "./pages/MealsPage";
+import RecipesPage from "./pages/RecipesPage";
 import TodayPage from "./pages/TodayPage";
 import "./App.css";
 
@@ -23,9 +22,7 @@ export default function App() {
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<TodayPage />} />
-          <Route path="meals" element={<MealsPage />} />
-          <Route path="foods" element={<FoodsPage />} />
-        </Route>
+          <Route path="recipes" element={<RecipesPage />} />        </Route>
       </Routes>
     </BrowserRouter>
   );
