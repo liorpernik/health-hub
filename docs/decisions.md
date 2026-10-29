@@ -3,6 +3,33 @@
 Why things are the way they are. Newest first. Each entry: the decision, the
 reason, and what it costs or rules out.
 
+## 2026-10-29 · A recipe has at least 2 components
+
+**Decision:** Creating a recipe, or replacing its components with PATCH,
+needs at least 2 components (foods or recipes).
+
+**Why:** One item is not a recipe: it is just that food in grams, or that
+recipe in portions, and both can already be logged directly.
+
+**Consequence:** Checked by the API schema only. The database can't check it,
+because a CHECK sees one row and this rule counts rows.
+
+## 2026-10-28 · "Meal" is now "recipe"; the day's meals are log slots
+
+**Decision:** The `meal` table is renamed `recipe` (and `meal_component` to
+`recipe_component`, `meal_id` columns to `recipe_id`). Recipes get a
+`description` and a `servings_count` (how many portions it makes, default 1).
+Breakfast, lunch, dinner and snack are not rows: they are the `slot` of each
+`log_entry`.
+
+**Why:** A saved combination of foods is a recipe; "today's lunch" is just
+everything logged in that slot. Using one word for both was confusing.
+`servings_count` lets a pot of soup be 4 portions.
+
+**Consequence:** Recipes nest one level only: a recipe can contain recipes
+that contain only foods. The API enforces this. One portion of a recipe is its
+total divided by `servings_count`.
+
 ## 2026-10-26 · Foods are managed only inside the food picker
 
 **Decision:** There is no Foods page in the long run. Foods are searched,

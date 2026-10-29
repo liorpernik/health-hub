@@ -12,7 +12,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from db import Base
 from enum import StrEnum
@@ -73,37 +73,43 @@ class AppUser(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class Meal(Base):
-    __tablename__ = "meal"
+class Recipe(Base):
+    __tablename__ = "recipe"
     __table_args__ = (
-        CheckConstraint("btrim(name) != ''", name="meal_name_non_empty"),
-        Index("meal_user_id_idx", "user_id"),
+        CheckConstraint("btrim(name) != ''", name="recipe_name_non_empty"),
+        CheckConstraint("servings_count > 0", name="recipe_servings_count_positive"),
+        Index("recipe_user_id_idx", "user_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    servings_count: Mapped[Decimal] = mapped_column(Numeric(10, 2), server_default=text("1"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    components: Mapped[list["RecipeComponent"]] = relationship(
+    foreign_keys="RecipeComponent.recipe_id", cascade="all, delete-orphan"
+)
 
 
-class MealComponent(Base):
-    __tablename__ = "meal_component"
+class RecipeComponent(Base):
+    __tablename__ = "recipe_component"
     __table_args__ = (
         CheckConstraint(
-            "(food_item_id IS NOT NULL AND component_meal_id IS NULL AND amount_g IS NOT NULL AND amount_g > 0 AND servings IS NULL) OR "
-            "(component_meal_id IS NOT NULL AND food_item_id IS NULL AND servings IS NOT NULL AND servings > 0 AND amount_g IS NULL)",
-            name="meal_component_valid_quantity",
+            "(food_item_id IS NOT NULL AND component_recipe_id IS NULL AND amount_g IS NOT NULL AND amount_g > 0 AND servings IS NULL) OR "
+            "(component_recipe_id IS NOT NULL AND food_item_id IS NULL AND servings IS NOT NULL AND servings > 0 AND amount_g IS NULL)",
+            name="recipe_component_valid_quantity",
         ),
-        CheckConstraint("component_meal_id <> meal_id", name="meal_component_no_self_reference"),
-        Index("meal_component_meal_id_idx", "meal_id"),
-        Index("meal_component_component_meal_id_idx", "component_meal_id"),
+        CheckConstraint("component_recipe_id <> recipe_id", name="recipe_component_no_self_reference"),
+        Index("recipe_component_recipe_id_idx", "recipe_id"),
+        Index("recipe_component_component_recipe_id_idx", "component_recipe_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    meal_id: Mapped[int] = mapped_column(ForeignKey("meal.id", ondelete="CASCADE"))
+    recipe_id: Mapped[int] = mapped_column(ForeignKey("recipe.id", ondelete="CASCADE"))
     food_item_id: Mapped[int | None] = mapped_column(ForeignKey("food_item.id"))
-    component_meal_id: Mapped[int | None] = mapped_column(ForeignKey("meal.id"))
+    component_recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipe.id"))
     amount_g: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     servings: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
 
@@ -112,8 +118,8 @@ class LogEntry(Base):
     __tablename__ = "log_entry"
     __table_args__ = (
         CheckConstraint(
-            "(food_item_id IS NOT NULL AND meal_id IS NULL AND amount_g IS NOT NULL AND amount_g > 0 AND servings IS NULL) OR "
-            "(meal_id IS NOT NULL AND food_item_id IS NULL AND servings IS NOT NULL AND servings > 0 AND amount_g IS NULL)",
+            "(food_item_id IS NOT NULL AND recipe_id IS NULL AND amount_g IS NOT NULL AND amount_g > 0 AND servings IS NULL) OR "
+            "(recipe_id IS NOT NULL AND food_item_id IS NULL AND servings IS NOT NULL AND servings > 0 AND amount_g IS NULL)",
             name="log_entry_valid_quantity",
         ),
         CheckConstraint(
@@ -128,7 +134,7 @@ class LogEntry(Base):
     day: Mapped[date] = mapped_column(Date)
     slot: Mapped[str] = mapped_column(Text)
     food_item_id: Mapped[int | None] = mapped_column(ForeignKey("food_item.id"))
-    meal_id: Mapped[int | None] = mapped_column(ForeignKey("meal.id", ondelete="RESTRICT"))
+    recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipe.id", ondelete="RESTRICT"))
     amount_g: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     servings: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
