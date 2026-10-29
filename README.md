@@ -1,7 +1,7 @@
 # Health Hub
 
 A personal health web app for daily use on a phone: food logging with macros,
-saved meals, barcode scanning, and later a workout routine.
+saved recipes, barcode scanning, and later a workout routine.
 
 **Stack:** FastAPI · SQLAlchemy 2.0 · Alembic · PostgreSQL 17 · React + Vite + TypeScript · Docker Compose
 
@@ -10,10 +10,11 @@ saved meals, barcode scanning, and later a workout routine.
 | Feature | State |
 |---|---|
 | Docker Compose setup (db, backend, frontend) | done |
-| Database schema + first Alembic migration (all tables) | done |
-| Add, list and edit your foods (API + frontend) | done |
-| Tab bar (Today, Meals, Foods) | done; Today and Meals are placeholders |
-| Build a meal, log a meal, today's totals | planned |
+| Database schema + Alembic migrations | done |
+| Foods: search (yours + shared), add, edit, delete, all inside the food picker | done |
+| Recipes: build from foods and other recipes, edit, delete; macros per portion | done |
+| Tab bar (Today, Recipes) | done; Today is a placeholder |
+| Log foods and recipes to breakfast/lunch/dinner/snack, today's totals | planned |
 | Login | planned (until then, every food belongs to user 1) |
 | Barcode scanning (OpenFoodFacts) | planned |
 
@@ -35,7 +36,7 @@ Code changes reload automatically (`backend/` and `frontend/` are mounted into
 the containers). Rebuild with `--build` only after changing `requirements.txt`
 or `package.json`.
 
-**First run only:** until login exists, the API saves foods as user 1, so that
+**First run only:** until login exists, the API saves foods and recipes as user 1, so that
 user must exist:
 
 ```powershell
@@ -52,9 +53,23 @@ database volume, and all data with it.
 | GET | `/api/hello` | – | `{"message": ...}` |
 | POST | `/api/foods` | `FoodItemCreate` | `FoodItemOut`, 201 |
 | GET | `/api/foods` | – | `list[FoodItemOut]`: your own foods, by name |
+| GET | `/api/foods/search?query=` | – | `list[FoodItemOut]`: yours + shared whose name contains `query`, at most 20 |
 | PATCH | `/api/foods/{id}` | `FoodItemUpdate` (only changed fields) | `FoodItemOut`; 404 if missing or not yours |
+| DELETE | `/api/foods/{id}` | – | 204; 409 if a recipe or a logged day uses it |
+| GET | `/api/recipes` | – | `list[RecipeOut]`: your recipes, not deleted |
+| GET | `/api/recipes/{id}` | – | `RecipeOut` (deleted ones too, for old logs) |
+| POST | `/api/recipes` | `RecipeCreate` | `RecipeOut`, 201 |
+| PATCH | `/api/recipes/{id}` | `RecipeUpdate` (`components` replaces the whole list) | `RecipeOut` |
+| DELETE | `/api/recipes/{id}` | – | 204; archives it (`archived_at`), never deletes |
 
-Design decisions and their reasons are in [docs/decisions.md](docs/decisions.md).
+**Recipe rules** (422 when broken):
+- At least 2 components. Each is a food in grams (`amount_g`) or servings
+  (`servings` × the food's `serving_g`), or another recipe in portions (`servings`).
+- Servings of a food need a `serving_g`; it can't be cleared while used that way (409).
+- Recipes nest one level only: a recipe inside another can contain only foods.
+
+`RecipeOut` includes each component's `macros` (that line's total) and the
+recipe's `per_serving` (all lines ÷ `servings_count`), calculated by the backend.
 
 Schemas are in [backend/schemas.py](backend/schemas.py); the full, interactive
 reference is at `/docs`.
