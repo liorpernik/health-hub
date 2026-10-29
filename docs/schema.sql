@@ -44,7 +44,9 @@ CREATE TABLE recipe_component (
   amount_g        NUMERIC(10, 2),
   servings        NUMERIC(10, 2),
   CHECK (
-    (food_item_id IS NOT NULL AND component_recipe_id IS NULL AND amount_g IS NOT NULL AND amount_g > 0 AND servings IS NULL)
+    -- a food in grams or in servings (needs food_item.serving_g, checked by the API)
+    (food_item_id IS NOT NULL AND component_recipe_id IS NULL AND
+      ((amount_g > 0 AND servings IS NULL) OR (servings > 0 AND amount_g IS NULL)))
     OR
     (component_recipe_id IS NOT NULL AND food_item_id IS NULL AND servings IS NOT NULL AND servings > 0 AND amount_g IS NULL)
   ),
@@ -62,7 +64,8 @@ CREATE TABLE log_entry (
   servings      NUMERIC(10, 2),
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (
-    (food_item_id IS NOT NULL AND recipe_id IS NULL AND amount_g IS NOT NULL AND amount_g > 0 AND servings IS NULL)
+    (food_item_id IS NOT NULL AND recipe_id IS NULL AND
+      ((amount_g > 0 AND servings IS NULL) OR (servings > 0 AND amount_g IS NULL)))
     OR
     (recipe_id IS NOT NULL AND food_item_id IS NULL AND servings IS NOT NULL AND servings > 0 AND amount_g IS NULL)
   )

@@ -97,7 +97,8 @@ class RecipeComponent(Base):
     __tablename__ = "recipe_component"
     __table_args__ = (
         CheckConstraint(
-            "(food_item_id IS NOT NULL AND component_recipe_id IS NULL AND amount_g IS NOT NULL AND amount_g > 0 AND servings IS NULL) OR "
+            "(food_item_id IS NOT NULL AND component_recipe_id IS NULL AND "
+            "((amount_g > 0 AND servings IS NULL) OR (servings > 0 AND amount_g IS NULL))) OR "
             "(component_recipe_id IS NOT NULL AND food_item_id IS NULL AND servings IS NOT NULL AND servings > 0 AND amount_g IS NULL)",
             name="recipe_component_valid_quantity",
         ),
@@ -109,16 +110,21 @@ class RecipeComponent(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     recipe_id: Mapped[int] = mapped_column(ForeignKey("recipe.id", ondelete="CASCADE"))
     food_item_id: Mapped[int | None] = mapped_column(ForeignKey("food_item.id"))
+    food_item: Mapped["FoodItem | None"] = relationship()
+   
     component_recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipe.id"))
+    component_recipe: Mapped["Recipe | None"] = relationship(foreign_keys=[component_recipe_id])
+        
     amount_g: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     servings: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
-
+    
 
 class LogEntry(Base):
     __tablename__ = "log_entry"
     __table_args__ = (
         CheckConstraint(
-            "(food_item_id IS NOT NULL AND recipe_id IS NULL AND amount_g IS NOT NULL AND amount_g > 0 AND servings IS NULL) OR "
+            "(food_item_id IS NOT NULL AND recipe_id IS NULL AND "
+            "((amount_g > 0 AND servings IS NULL) OR (servings > 0 AND amount_g IS NULL))) OR "
             "(recipe_id IS NOT NULL AND food_item_id IS NULL AND servings IS NOT NULL AND servings > 0 AND amount_g IS NULL)",
             name="log_entry_valid_quantity",
         ),
