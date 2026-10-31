@@ -13,15 +13,16 @@ saved recipes, barcode scanning, and later a workout routine.
 | Database schema + Alembic migrations | done |
 | Foods: search (yours + shared), add, edit, delete, all inside the food picker | done |
 | Recipes: build from foods and other recipes, edit, delete; macros per portion | done |
+| Accounts: register, log in with username or email (JWT, 30 days), log out | done |
 | Tab bar (Today, Recipes) | done; Today is a placeholder |
+| Tests run by GitHub Actions on every push | done |
 | Log foods and recipes to breakfast/lunch/dinner/snack, today's totals | planned |
-| Login | planned (until then, every food belongs to user 1) |
 | Barcode scanning (OpenFoodFacts) | planned |
 
 ## Run with Docker (recommended)
 
 ```powershell
-cp .env.example .env                # first time only; then set a real POSTGRES_PASSWORD
+cp .env.example .env                # first time only; then set a real POSTGRES_PASSWORD and SECRET_KEY
 docker compose up -d --build        # starts db, backend and frontend
 docker compose exec backend alembic upgrade head    # create/update the tables
 ```
@@ -36,21 +37,24 @@ Code changes reload automatically (`backend/` and `frontend/` are mounted into
 the containers). Rebuild with `--build` only after changing `requirements.txt`
 or `package.json`.
 
-**First run only:** until login exists, the API saves foods and recipes as user 1, so that
-user must exist:
-
-```powershell
-docker compose exec db psql -U healthhub -d healthhub -c "INSERT INTO app_user (email, password_hash) VALUES ('you@example.com', 'not-set-yet');"
-```
+Open the frontend and use **Create account**; everything you add belongs to
+that account.
 
 Stop with `docker compose down`. `docker compose down -v` also deletes the
 database volume, and all data with it.
 
 ## API
 
+Every endpoint except `hello`, `register` and `token` needs the header
+`Authorization: Bearer <access_token>`; without a valid one it returns 401.
+In `/docs`, click **Authorize** and log in to try them.
+
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/api/hello` | – | `{"message": ...}` |
+| POST | `/api/auth/register` | `UserCreate` (email, username, password) | `UserOut`, 201; 409 if the email or username is taken |
+| POST | `/api/auth/token` | form: `username` (username or email), `password` | `{"access_token", "token_type": "bearer"}`; 401 if wrong |
+| GET | `/api/auth/me` | – | `UserOut`: who the token belongs to |
 | POST | `/api/foods` | `FoodItemCreate` | `FoodItemOut`, 201 |
 | GET | `/api/foods` | – | `list[FoodItemOut]`: your own foods, by name |
 | GET | `/api/foods/search?query=` | – | `list[FoodItemOut]`: yours + shared whose name contains `query`, at most 20 |
@@ -97,6 +101,11 @@ Open a SQL prompt: `docker compose exec db psql -U healthhub -d healthhub`
 ```powershell
 docker compose exec backend pytest
 ```
+
+The tests use their own database (`<POSTGRES_DB>_test`), built from the same
+migrations; each test runs in a transaction that is rolled back, so your data
+is never touched. GitHub Actions runs them on every push and pull request
+([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
 ## Run without Docker
 
