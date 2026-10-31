@@ -1,11 +1,38 @@
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, computed_field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, PlainSerializer, computed_field, field_validator, model_validator
 
 # Exact Decimal in Python, but sent to the frontend as a JSON number (Pydantic's default is a string).
 JsonDecimal = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
 
+class UserBase(BaseModel):
+    email: EmailStr = Field(description="The user's email address")
+
+    @field_validator("email")
+    @classmethod
+    def email_lowercase(cls, value: str) -> str:
+        return value.lower()
+    
+class UserCreate(UserBase):
+    username: str = Field(pattern=r"^[a-z0-9._]{3,30}$")
+    password: str = Field(min_length=8, max_length=128, description="The user's password")
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def username_lowercase(cls, value: str) -> str:
+        return value.lower() if isinstance(value, str) else value
+
+    
+class UserOut(UserBase):
+    username: str
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+
+class Token(BaseModel):
+    access_token: str
+    token_type: str
 
 class FoodItemBase(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)

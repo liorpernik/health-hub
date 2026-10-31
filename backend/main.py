@@ -1,11 +1,13 @@
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
+from auth import create_access_token, get_current_user_id, hash_password, verify_password
 
 from db import get_db
-from models import FoodItem, FoodSource, LogEntry, Recipe, RecipeComponent
+from models import AppUser, FoodItem, FoodSource, LogEntry, Recipe, RecipeComponent
 from schemas import (
     FoodItemCreate,
     FoodItemOut,
@@ -14,6 +16,9 @@ from schemas import (
     RecipeCreate,
     RecipeOut,
     RecipeUpdate,
+    Token,
+    UserCreate,
+    UserOut,
 )
 
 app = FastAPI()
@@ -26,12 +31,7 @@ def hello():
     return {"message": "Hello from Health Hub!"}
 
 
-def get_current_user_id() -> int:
-    return 1  # TODO: read the user from the login token
-
-
 CurrentUserId = Annotated[int, Depends(get_current_user_id)]
-
 
 # ---------- Foods ----------
 
@@ -228,3 +228,37 @@ def delete_recipe(recipe_id: int, db: SessionDep, user_id: CurrentUserId):
     recipe = get_own_recipe(db, user_id, recipe_id)
     recipe.archived_at = func.now()
     db.commit()
+
+# ---------- register and login ----------
+
+@app.post("/api/auth/register", response_model=UserOut, status_code=201)
+def register_user(user: UserCreate, db: SessionDep):
+    # Check if the email or username is already registered
+    if db.scalar(select(exists().where(AppUser.email == user.email))):
+        raise HTTPException(409, "Email already registered")
+    if db.scalar(select(exists().where(AppUser.username == user.username))):
+        raise HTTPException(409, "Username taken")
+
+    # Create a new user
+    new_user = AppUser(email=user.email, username=user.username, password_hash=hash_password(user.password))
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+
+    return new_user
+
+@app.post("/api/auth/token", response_model=Token)
+def login_user(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: SessionDep):
+    username_ = form.username.lower()
+    db_user = db.scalar(select(AppUser).where(or_(AppUser.username == username_, AppUser.email == username_)))
+    if db_user is None or not verify_password(form.password, db_user.password_hash):
+        raise HTTPException(401, "Incorrect username or password", headers={"WWW-Authenticate": "Bearer"})
+
+    return Token(access_token=create_access_token(db_user.id), token_type="bearer")
+
+@app.get("/api/auth/me", response_model=UserOut)
+def read_me(db: SessionDep, user_id: CurrentUserId):
+    user = db.get(AppUser, user_id)
+    if user is None:
+        raise HTTPException(401, "Not logged in", headers={"WWW-Authenticate": "Bearer"})
+    return user

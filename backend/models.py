@@ -62,9 +62,13 @@ class FoodItem(Base):
 
 class AppUser(Base):
     __tablename__ = "app_user"
+    __table_args__ = (
+        CheckConstraint("username ~ '^[a-z0-9._]{3,30}$'", name="app_user_username_valid"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(Text, unique=True)
+    username: Mapped[str] = mapped_column(Text, unique=True)
     password_hash: Mapped[str] = mapped_column(Text)
     kcal_target: Mapped[int | None]
     protein_target: Mapped[int | None]

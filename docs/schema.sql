@@ -1,6 +1,7 @@
 CREATE TABLE app_user (            -- "user" is a reserved word in Postgres
   id            SERIAL PRIMARY KEY,
   email         TEXT NOT NULL UNIQUE,
+  username      TEXT NOT NULL UNIQUE CHECK (username ~ '^[a-z0-9._]{3,30}$'), -- log in with this or the email
   password_hash TEXT NOT NULL,
   kcal_target   INTEGER,
   protein_target INTEGER,
