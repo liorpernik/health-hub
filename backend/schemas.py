@@ -1,5 +1,6 @@
+from datetime import date
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, PlainSerializer, computed_field, field_validator, model_validator
 
@@ -89,6 +90,71 @@ class Macros(BaseModel):
     fat: JsonDecimal
 
 
+# ---------- Shared by recipe lines and log entries ----------
+# Both are "a food in grams or servings, or a recipe in portions", so the rule and the math live here once.
+
+
+def check_quantity(
+    food_id: int | None,
+    recipe_id: int | None,
+    amount_g: Decimal | None,
+    servings: Decimal | None,
+    recipe_field: str,
+) -> None:
+    """Raise ValueError unless it's one of the three valid shapes (same rule as the *_valid_quantity CHECKs).
+
+    `recipe_field` is the name of the recipe column in the caller's table, for the error message.
+    """
+    is_food = food_id is not None
+    is_recipe = recipe_id is not None
+    if is_food == is_recipe:  # both or neither
+        raise ValueError(f"Send exactly one of food_item_id or {recipe_field}")
+    if is_food and (amount_g is None) == (servings is None):
+        raise ValueError("A food needs exactly one of amount_g or servings")
+    if is_recipe and (servings is None or amount_g is not None):
+        raise ValueError("A recipe needs servings, not amount_g")
+
+
+def line_macros(
+    food: "FoodItemOut | None",
+    recipe: "RecipeOut | None",
+    amount_g: Decimal | None,
+    servings: Decimal | None,
+) -> Macros | None:
+    """Macros of one line: its amount of the food or recipe."""
+    if amount_g is not None:
+        # A food in grams: its per-100 g values scaled to the grams used.
+        factor = amount_g / 100
+        return Macros(
+            kcal=food.kcal_100g * factor,
+            protein=food.protein_100g * factor,
+            carbs=food.carbs_100g * factor,
+            fat=food.fat_100g * factor,
+        )
+
+    # In servings: one serving of the food, or one portion of the recipe, times how many.
+    using = food or recipe
+    one = using.per_serving
+    if one is None:  # a food without serving_g (the API blocks this, but don't crash)
+        return None
+    return Macros(
+        kcal=one.kcal * servings,
+        protein=one.protein * servings,
+        carbs=one.carbs * servings,
+        fat=one.fat * servings,
+    )
+
+
+def sum_macros(all_macros: list[Macros]) -> Macros:
+    """Add up macros, e.g. every line of a recipe or every entry of a day. An empty list is all zeros."""
+    return Macros(
+        kcal=sum((m.kcal for m in all_macros), Decimal(0)),
+        protein=sum((m.protein for m in all_macros), Decimal(0)),
+        carbs=sum((m.carbs for m in all_macros), Decimal(0)),
+        fat=sum((m.fat for m in all_macros), Decimal(0)),
+    )
+
+
 class FoodItemOut(FoodItemBase):
     model_config = ConfigDict(from_attributes=True)
 
@@ -122,15 +188,7 @@ class RecipeComponentIn(BaseModel):
 
     @model_validator(mode="after")
     def food_or_recipe(self) -> "RecipeComponentIn":
-        # Same rule as the recipe_component_valid_quantity CHECK.
-        is_food = self.food_item_id is not None
-        is_recipe = self.component_recipe_id is not None
-        if is_food == is_recipe:  # both or neither
-            raise ValueError("Send exactly one of food_item_id or component_recipe_id")
-        if is_food and (self.amount_g is None) == (self.servings is None):
-            raise ValueError("A food needs exactly one of amount_g or servings")
-        if is_recipe and (self.servings is None or self.amount_g is not None):
-            raise ValueError("A recipe needs servings, not amount_g")
+        check_quantity(self.food_item_id, self.component_recipe_id, self.amount_g, self.servings, "component_recipe_id")
         return self
 
 
@@ -143,33 +201,13 @@ class RecipeComponentOut(BaseModel):
     component_recipe_id: int | None
     servings: JsonDecimal | None
     food_item: FoodItemOut | None
-    component_recipe: "RecipeOut | None"   
-    
+    component_recipe: "RecipeOut | None"
+
     @computed_field
     @property
     def macros(self) -> Macros | None:
         """This line's total: what its amount of the food or recipe adds to the recipe."""
-        if self.amount_g is not None:
-            # A food in grams: its per-100 g values scaled to the grams used.
-            factor = self.amount_g / 100
-            return Macros(
-                kcal=self.food_item.kcal_100g * factor,
-                protein=self.food_item.protein_100g * factor,
-                carbs=self.food_item.carbs_100g * factor,
-                fat=self.food_item.fat_100g * factor,
-            )
-
-        # In servings: one serving of the food, or one portion of the recipe, times how many.
-        using = self.food_item or self.component_recipe
-        one = using.per_serving
-        if one is None:  # a food without serving_g (the API blocks this, but don't crash)
-            return None
-        return Macros(
-            kcal=one.kcal * self.servings,
-            protein=one.protein * self.servings,
-            carbs=one.carbs * self.servings,
-            fat=one.fat * self.servings,
-        )
+        return line_macros(self.food_item, self.component_recipe, self.amount_g, self.servings)
 
 
 class RecipeBase(BaseModel):
@@ -224,22 +262,99 @@ class RecipeOut(RecipeBase):
     @property
     def per_serving(self) -> Macros | None:
         """One portion: the sum of all lines divided by servings_count."""
-        total_kcal = Decimal(0)
-        total_protein = Decimal(0)
-        total_carbs = Decimal(0)
-        total_fat = Decimal(0)
-        for component in self.components:
-            if component.macros is None:
-                return None
-            total_kcal += component.macros.kcal
-            total_protein += component.macros.protein
-            total_carbs += component.macros.carbs
-            total_fat += component.macros.fat
-        factor = Decimal(1) / self.servings_count
+        lines = [component.macros for component in self.components]
+        if None in lines:  # a line that can't be calculated makes the whole recipe unknown
+            return None
+        total = sum_macros(lines)
         return Macros(
-            kcal=total_kcal * factor,
-            protein=total_protein * factor,
-            carbs=total_carbs * factor,
-            fat=total_fat * factor,
+            kcal=total.kcal / self.servings_count,
+            protein=total.protein / self.servings_count,
+            carbs=total.carbs / self.servings_count,
+            fat=total.fat / self.servings_count,
         )
 
+
+# ---------- Log ----------
+
+# The four parts of a day; same values as the log_entry_slot_valid CHECK.
+Slot = Literal["breakfast", "lunch", "dinner", "snack"]
+
+
+class LogEntryIn(BaseModel):
+    """Something eaten: a food in grams or servings, or a recipe in portions, on a day, in a slot."""
+
+    day: date = Field(description="The user's local date; sent by the client, whose clock knows the time zone")
+    slot: Slot
+    food_item_id: int | None = Field(None, description="A food, measured in grams (amount_g) or servings")
+    recipe_id: int | None = Field(None, description="A recipe, measured in portions (servings)")
+    amount_g: JsonDecimal | None = Field(None, gt=0, le=10000, description="Grams of the food")
+    servings: JsonDecimal | None = Field(
+        None, gt=0, le=100, description="Servings of the food (its serving_g each), or portions of the recipe"
+    )
+
+    @model_validator(mode="after")
+    def food_or_recipe(self) -> "LogEntryIn":
+        check_quantity(self.food_item_id, self.recipe_id, self.amount_g, self.servings, "recipe_id")
+        return self
+
+
+class LogEntryUpdate(BaseModel):
+    """PATCH: move to another slot and/or change the amount. Changing what was eaten is delete + add."""
+
+    slot: Slot | None = None
+    amount_g: JsonDecimal | None = Field(None, gt=0, le=10000)
+    servings: JsonDecimal | None = Field(None, gt=0, le=100)
+
+    @field_validator("slot")
+    @classmethod
+    def not_null(cls, value):
+        # Leaving it out means "don't change it"; sending null is an error.
+        if value is None:
+            raise ValueError("cannot be null")
+        return value
+
+    # Whether amount_g or servings fits depends on the stored entry (food or recipe),
+    # so the endpoint merges the change into the entry and runs check_quantity on the result.
+
+
+class LogEntryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    day: date
+    slot: Slot
+    food_item_id: int | None
+    recipe_id: int | None
+    amount_g: JsonDecimal | None
+    servings: JsonDecimal | None
+    food_item: FoodItemOut | None
+    recipe: RecipeOut | None
+
+    @computed_field
+    @property
+    def macros(self) -> Macros | None:
+        """This entry's total; the same math as a recipe line."""
+        return line_macros(self.food_item, self.recipe, self.amount_g, self.servings)
+
+
+class DayLog(BaseModel):
+    """Everything for the Today screen in one response: the entries and the totals."""
+
+    day: date
+    entries: list[LogEntryOut]
+
+    def _total(self, entries: list[LogEntryOut]) -> Macros:
+        # An entry that can't be calculated is left out rather than hiding the whole day.
+        return sum_macros([entry.macros for entry in entries if entry.macros is not None])
+
+    @computed_field
+    @property
+    def slot_totals(self) -> dict[Slot, Macros]:
+        """Each slot's total; every slot is present, empty ones are zeros."""
+        return {slot: self._total([e for e in self.entries if e.slot == slot]) for slot in get_args(Slot)}
+
+    @computed_field
+    @property
+    def total(self) -> Macros:
+        """The whole day."""
+        return self._total(self.entries)

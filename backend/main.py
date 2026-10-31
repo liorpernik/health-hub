@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -9,9 +10,13 @@ from auth import create_access_token, get_current_user_id, hash_password, verify
 from db import get_db
 from models import AppUser, FoodItem, FoodSource, LogEntry, Recipe, RecipeComponent
 from schemas import (
+    DayLog,
     FoodItemCreate,
     FoodItemOut,
     FoodItemUpdate,
+    LogEntryIn,
+    LogEntryOut,
+    LogEntryUpdate,
     RecipeComponentIn,
     RecipeCreate,
     RecipeOut,
@@ -19,6 +24,7 @@ from schemas import (
     Token,
     UserCreate,
     UserOut,
+    check_quantity,
 )
 
 app = FastAPI()
@@ -123,24 +129,37 @@ def get_own_recipe(db: Session, user_id: int, recipe_id: int) -> Recipe:
     return recipe
 
 
+def check_food(db: Session, user_id: int, food_id: int, servings) -> FoodItem:
+    """The food, if you may use it (recipe lines, log entries); otherwise 422."""
+    food = db.get(FoodItem, food_id)
+    # Yours or shared (user_id None); someone else's looks the same as missing.
+    if food is None or food.user_id not in (user_id, None):
+        raise HTTPException(status_code=422, detail=f"Food {food_id} not found")
+    # "3 eggs" means 3 × serving_g, so the food must have a serving size.
+    if servings is not None and food.serving_g is None:
+        raise HTTPException(status_code=422, detail=f"'{food.name}' has no serving size; use grams")
+    return food
+
+
+def check_recipe(db: Session, user_id: int, recipe_id: int) -> Recipe:
+    """The recipe, if you may use it in something new (recipe lines, log entries); otherwise 422."""
+    recipe = db.get(Recipe, recipe_id)
+    # Yours, and not archived: archived recipes stay only where they were already used.
+    if recipe is None or recipe.user_id != user_id or recipe.archived_at is not None:
+        raise HTTPException(status_code=422, detail=f"Recipe {recipe_id} not found")
+    return recipe
+
+
 def check_components(
     db: Session, user_id: int, components: list[RecipeComponentIn], recipe: Recipe | None = None
 ) -> None:
     """Raise 422 unless every component may be used. `recipe` is the one being edited (PATCH)."""
     for component in components:
         if component.food_item_id is not None:
-            food = db.get(FoodItem, component.food_item_id)
-            # Yours or shared (user_id None); someone else's looks the same as missing.
-            if food is None or food.user_id not in (user_id, None):
-                raise HTTPException(status_code=422, detail=f"Food {component.food_item_id} not found")
-            # "3 eggs" means 3 × serving_g, so the food must have a serving size.
-            if component.servings is not None and food.serving_g is None:
-                raise HTTPException(status_code=422, detail=f"'{food.name}' has no serving size; use grams")
+            check_food(db, user_id, component.food_item_id, component.servings)
             continue
 
-        sub_recipe = db.get(Recipe, component.component_recipe_id)
-        if sub_recipe is None or sub_recipe.user_id != user_id or sub_recipe.archived_at is not None:
-            raise HTTPException(status_code=422, detail=f"Recipe {component.component_recipe_id} not found")
+        sub_recipe = check_recipe(db, user_id, component.component_recipe_id)
         if recipe is not None and sub_recipe.id == recipe.id:
             raise HTTPException(status_code=422, detail="A recipe can't contain itself")
         # Rule A: one level only, so a recipe used as a component can't contain recipes itself.
@@ -262,3 +281,77 @@ def read_me(db: SessionDep, user_id: CurrentUserId):
     if user is None:
         raise HTTPException(401, "Not logged in", headers={"WWW-Authenticate": "Bearer"})
     return user
+
+# ---------- Log entries ----------
+
+
+def get_own_entry(db: Session, user_id: int, entry_id: int) -> LogEntry:
+    """The caller's log entry, or 404."""
+    entry = db.get(LogEntry, entry_id)
+    if entry is None or entry.user_id != user_id:
+        raise HTTPException(status_code=404, detail="Log entry not found")
+    return entry
+
+@app.post("/api/log", response_model=LogEntryOut, status_code=201)
+def create_log_entry(entry: LogEntryIn, db: SessionDep, user_id: CurrentUserId):
+    # The schema already checked the shape (food + grams/servings, or recipe + servings).
+    if entry.food_item_id is not None:
+        check_food(db, user_id, entry.food_item_id, entry.servings)
+    else:
+        check_recipe(db, user_id, entry.recipe_id)
+
+    new_entry = LogEntry(**entry.model_dump(), user_id=user_id)
+    db.add(new_entry)
+    db.commit()
+    db.refresh(new_entry)
+    return new_entry
+
+
+@app.get("/api/log", response_model=DayLog)
+def get_day_log(day: date, db: SessionDep, user_id: CurrentUserId):
+    # `day: date` makes FastAPI read ?day=2026-10-31 from the URL (422 if it isn't a date).
+    stmt = (
+        select(LogEntry)
+        .where(LogEntry.user_id == user_id, LogEntry.day == day)
+        .order_by(LogEntry.id)  # the order they were added
+    )
+    return DayLog(day=day, entries=db.scalars(stmt).all())
+
+
+@app.patch("/api/log/{entry_id}", response_model=LogEntryOut)
+def update_log_entry(entry_id: int, changes: LogEntryUpdate, db: SessionDep, user_id: CurrentUserId):
+    entry = get_own_entry(db, user_id, entry_id)
+    updates = changes.model_dump(exclude_unset=True)
+
+    # The amount after this change. Switching grams <-> servings clears the other one.
+    amount_g = updates.get("amount_g", entry.amount_g)
+    servings = updates.get("servings", entry.servings)
+    if "amount_g" in updates and "servings" not in updates:
+        servings = None
+    if "servings" in updates and "amount_g" not in updates:
+        amount_g = None
+
+    # What was eaten doesn't change, so check the new amount against the stored food or recipe.
+    try:
+        check_quantity(entry.food_item_id, entry.recipe_id, amount_g, servings, "recipe_id")
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+    if entry.food_item_id is not None and servings is not None:
+        check_food(db, user_id, entry.food_item_id, servings)  # servings need a serving_g
+
+    entry.amount_g = amount_g
+    entry.servings = servings
+    if "slot" in updates:
+        entry.slot = updates["slot"]
+
+    db.commit()
+    db.refresh(entry)
+    return entry
+
+
+@app.delete("/api/log/{entry_id}", status_code=204)
+def delete_log_entry(entry_id: int, db: SessionDep, user_id: CurrentUserId):
+    # A real delete: nothing points at a log entry.
+    entry = get_own_entry(db, user_id, entry_id)
+    db.delete(entry)
+    db.commit()
