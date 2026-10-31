@@ -22,8 +22,10 @@
   color: var(--text);
 }
 
+/* Dark colors: when the phone is in dark mode (unless Settings says light),
+   or when Settings says dark. The two selectors share one block of variables. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --text: #9aaba2;
     --text-strong: #eef5f1;
     --bg: #0d1210;
@@ -41,6 +43,34 @@
     --carbs: #facc15;
     --fat: #60a5fa;
   }
+}
+
+:root[data-theme="dark"] {
+  --text: #9aaba2;
+  --text-strong: #eef5f1;
+  --bg: #0d1210;
+  --surface: #161d1a;
+  --surface-muted: #1d2622;
+  --border: #26322d;
+  --accent: #22c55e;
+  --accent-strong: #4ade80;
+  --accent-soft: #14301f;
+  --error: #fda29b;
+  --error-bg: #3b1715;
+
+  --kcal: #fb923c;
+  --protein: #f472b6;
+  --carbs: #facc15;
+  --fat: #60a5fa;
+}
+
+/* Native parts (scrollbars, number spinners, date pickers) follow the chosen theme too. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 *,

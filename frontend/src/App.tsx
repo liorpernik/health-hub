@@ -3,7 +3,9 @@ import { BrowserRouter, Outlet, Route, Routes } from "react-router";
 import { clearToken, fetchMe, getToken, setLoggedOutHandler } from "./api";
 import BottomNav from "./components/BottomNav";
 import LoginPage from "./pages/LoginPage";
+import ProgressPage from "./pages/ProgressPage";
 import RecipesPage from "./pages/RecipesPage";
+import SettingsPage from "./pages/SettingsPage";
 import TodayPage from "./pages/TodayPage";
 import type { LayoutContext, User } from "./types";
 import "./App.css";
@@ -68,6 +70,7 @@ export default function App() {
       clearToken();
       setAuth({ status: "loggedOut" });
     },
+    setUser: (user) => setAuth({ status: "loggedIn", user }),
   };
 
   return (
@@ -76,6 +79,8 @@ export default function App() {
         <Route element={<Layout context={context} />}>
           <Route index element={<TodayPage />} />
           <Route path="recipes" element={<RecipesPage />} />
+          <Route path="progress" element={<ProgressPage />} />
+          <Route path="settings" element={<SettingsPage />} />
         </Route>
       </Routes>
     </BrowserRouter>

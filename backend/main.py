@@ -8,9 +8,10 @@ from sqlalchemy.orm import Session
 from auth import create_access_token, get_current_user_id, hash_password, verify_password
 
 from db import get_db
-from models import AppUser, FoodItem, FoodSource, LogEntry, Recipe, RecipeComponent
+from models import AppUser, FoodItem, FoodSource, LogEntry, Recipe, RecipeComponent, WeightEntry
 from schemas import (
     DayLog,
+    DaySummary,
     FoodItemCreate,
     FoodItemOut,
     FoodItemUpdate,
@@ -20,10 +21,14 @@ from schemas import (
     RecipeComponentIn,
     RecipeCreate,
     RecipeOut,
+    PasswordChange,
+    ProfileUpdate,
     RecipeUpdate,
     Token,
     UserCreate,
     UserOut,
+    WeightEntryIn,
+    WeightEntryOut,
     check_quantity,
 )
 
@@ -275,12 +280,79 @@ def login_user(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: Sessio
 
     return Token(access_token=create_access_token(db_user.id), token_type="bearer")
 
-@app.get("/api/auth/me", response_model=UserOut)
-def read_me(db: SessionDep, user_id: CurrentUserId):
+def get_me(db: Session, user_id: int) -> AppUser:
+    """The logged-in user; 401 if the token's user no longer exists."""
     user = db.get(AppUser, user_id)
     if user is None:
         raise HTTPException(401, "Not logged in", headers={"WWW-Authenticate": "Bearer"})
     return user
+
+
+@app.get("/api/auth/me", response_model=UserOut)
+def read_me(db: SessionDep, user_id: CurrentUserId):
+    return get_me(db, user_id)
+
+
+@app.patch("/api/auth/me", response_model=UserOut)
+def update_profile(changes: ProfileUpdate, db: SessionDep, user_id: CurrentUserId):
+    user = get_me(db, user_id)
+    updates = changes.model_dump(exclude_unset=True)
+
+    # The same uniqueness rule as registration, but your own current email is fine.
+    if "email" in updates and db.scalar(
+        select(exists().where(AppUser.email == updates["email"], AppUser.id != user.id))
+    ):
+        raise HTTPException(409, "Email already registered")
+
+    # Only what was sent; null clears a target or the height.
+    for field, value in updates.items():
+        setattr(user, field, value)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@app.post("/api/auth/password", status_code=204)
+def change_password(change: PasswordChange, db: SessionDep, user_id: CurrentUserId):
+    user = get_me(db, user_id)
+    # A token alone isn't enough to change the password: whoever has a stolen token
+    # could otherwise lock you out of your own account.
+    if not verify_password(change.current_password, user.password_hash):
+        raise HTTPException(403, "Current password is incorrect")
+    user.password_hash = hash_password(change.new_password)
+    db.commit()
+
+
+# ---------- Weight ----------
+
+
+@app.get("/api/weight", response_model=list[WeightEntryOut])
+def list_weights(db: SessionDep, user_id: CurrentUserId):
+    """Your weight history, newest first."""
+    stmt = select(WeightEntry).where(WeightEntry.user_id == user_id).order_by(WeightEntry.day.desc())
+    return db.scalars(stmt).all()
+
+
+@app.put("/api/weight", response_model=WeightEntryOut)
+def save_weight(weight: WeightEntryIn, db: SessionDep, user_id: CurrentUserId):
+    """One weight per day: PUT creates that day's entry, or replaces it if it exists."""
+    entry = db.scalar(select(WeightEntry).where(WeightEntry.user_id == user_id, WeightEntry.day == weight.day))
+    if entry is None:
+        entry = WeightEntry(user_id=user_id, day=weight.day)
+        db.add(entry)
+    entry.weight_kg = weight.weight_kg
+    db.commit()
+    db.refresh(entry)
+    return entry
+
+
+@app.delete("/api/weight/{entry_id}", status_code=204)
+def delete_weight(entry_id: int, db: SessionDep, user_id: CurrentUserId):
+    entry = db.get(WeightEntry, entry_id)
+    if entry is None or entry.user_id != user_id:
+        raise HTTPException(status_code=404, detail="Weight entry not found")
+    db.delete(entry)
+    db.commit()
 
 # ---------- Log entries ----------
 
@@ -316,6 +388,33 @@ def get_day_log(day: date, db: SessionDep, user_id: CurrentUserId):
         .order_by(LogEntry.id)  # the order they were added
     )
     return DayLog(day=day, entries=db.scalars(stmt).all())
+
+
+# At most about two months per request, so one call can't load years of entries.
+MAX_SUMMARY_DAYS = 62
+
+
+@app.get("/api/log/summary", response_model=list[DaySummary])
+def get_log_summary(start: date, end: date, db: SessionDep, user_id: CurrentUserId):
+    """Each day from start to end (inclusive) that has entries, with its total; days without any are left out."""
+    if end < start:
+        raise HTTPException(status_code=422, detail="end must not be before start")
+    if (end - start).days + 1 > MAX_SUMMARY_DAYS:
+        raise HTTPException(status_code=422, detail=f"At most {MAX_SUMMARY_DAYS} days at a time")
+
+    stmt = (
+        select(LogEntry)
+        .where(LogEntry.user_id == user_id, LogEntry.day >= start, LogEntry.day <= end)
+        .order_by(LogEntry.day, LogEntry.id)
+    )
+    entries_by_day: dict[date, list[LogEntry]] = {}
+    for entry in db.scalars(stmt):
+        entries_by_day.setdefault(entry.day, []).append(entry)
+
+    # DayLog does the adding up, so these totals always match what Today shows.
+    return [
+        DaySummary(day=day, total=DayLog(day=day, entries=entries).total) for day, entries in entries_by_day.items()
+    ]
 
 
 @app.patch("/api/log/{entry_id}", response_model=LogEntryOut)

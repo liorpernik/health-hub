@@ -1,4 +1,17 @@
-import type { FieldError, Food, Recipe, RecipeInput, User } from "./types";
+import type {
+  DayLog,
+  DaySummary,
+  FieldError,
+  Food,
+  LogEntry,
+  LogEntryChanges,
+  LogEntryInput,
+  ProfileChanges,
+  Recipe,
+  RecipeInput,
+  User,
+  WeightEntry,
+} from "./types";
 
 // An error with a message that can be shown to the user as is.
 export class ApiError extends Error {
@@ -104,6 +117,35 @@ export function fetchMe(): Promise<User> {
   return request("/api/auth/me");
 }
 
+// Change targets, height, units, email or username; null clears a target or the height.
+export function updateProfile(changes: ProfileChanges): Promise<User> {
+  return request("/api/auth/me", { method: "PATCH", body: JSON.stringify(changes) });
+}
+
+// 403 if the current password is wrong.
+export function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  return request("/api/auth/password", {
+    method: "POST",
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+}
+
+// ---------- Weight ----------
+
+// Your weight history, newest first.
+export function fetchWeights(): Promise<WeightEntry[]> {
+  return request("/api/weight");
+}
+
+// One weight per day: saving again for the same day replaces it.
+export function saveWeight(day: string, weightKg: number): Promise<WeightEntry> {
+  return request("/api/weight", { method: "PUT", body: JSON.stringify({ day, weight_kg: weightKg }) });
+}
+
+export function deleteWeight(id: number): Promise<void> {
+  return request(`/api/weight/${id}`, { method: "DELETE" });
+}
+
 // ---------- Foods ----------
 
 export function fetchFoods(): Promise<Food[]> {
@@ -137,4 +179,28 @@ export function updateRecipe(id: number, changes: Partial<RecipeInput>): Promise
 // The backend archives instead of deleting, so past logs keep working.
 export function archiveRecipe(id: number): Promise<void> {
   return request(`/api/recipes/${id}`, { method: "DELETE" });
+}
+
+// ---------- Log ----------
+
+// One day's entries and totals. `day` is "YYYY-MM-DD" in the user's own time zone.
+export function fetchDay(day: string): Promise<DayLog> {
+  return request(`/api/log?${new URLSearchParams({ day })}`);
+}
+
+// Each logged day from start to end (inclusive, at most 62 days) with its total.
+export function fetchSummary(start: string, end: string): Promise<DaySummary[]> {
+  return request(`/api/log/summary?${new URLSearchParams({ start, end })}`);
+}
+
+export function createLogEntry(entry: LogEntryInput): Promise<LogEntry> {
+  return request("/api/log", { method: "POST", body: JSON.stringify(entry) });
+}
+
+export function updateLogEntry(id: number, changes: LogEntryChanges): Promise<LogEntry> {
+  return request(`/api/log/${id}`, { method: "PATCH", body: JSON.stringify(changes) });
+}
+
+export function deleteLogEntry(id: number): Promise<void> {
+  return request(`/api/log/${id}`, { method: "DELETE" });
 }

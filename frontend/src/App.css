@@ -31,7 +31,8 @@ main.login .page-header {
   justify-content: space-between;
 }
 
-.account-button {
+/* Two classes, so it wins over .link-button's top margin further down. */
+.link-button.account-button {
   margin: 0;
   padding: 4px 0;
   font-size: 0.85rem;
@@ -726,6 +727,311 @@ textarea::placeholder {
   margin-bottom: 2px;
 }
 
+/* Today */
+
+.day-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.day-row h1 {
+  flex: 1;
+}
+
+.icon-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Shared look for the day card and the meal cards */
+.day-total,
+.meal-card {
+  margin-bottom: 12px;
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow:
+    0 1px 2px rgb(16 32 26 / 0.05),
+    0 4px 16px rgb(16 32 26 / 0.04);
+}
+
+.day-total {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 20px;
+}
+
+.targets-button {
+  align-self: flex-end; /* under the rings, on the right */
+  margin-top: 8px;
+}
+
+/* Rings: the day against your targets */
+
+.day-rings {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.ring {
+  position: relative; /* the center text is placed over the circle */
+  flex-shrink: 0;
+}
+
+.ring svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ring circle {
+  fill: none;
+}
+
+.ring-track {
+  stroke: var(--surface-muted);
+}
+
+.ring-fill {
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.4s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring-fill {
+    transition: none;
+  }
+}
+
+.ring.kcal .ring-fill { stroke: var(--kcal); }
+.ring.protein .ring-fill { stroke: var(--protein); }
+.ring.carbs .ring-fill { stroke: var(--carbs); }
+.ring.fat .ring-fill { stroke: var(--fat); }
+
+/* Over the target: the ring and number turn red. */
+.ring .ring-fill.over { stroke: var(--error); }
+
+.ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.ring-value {
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.ring-unit {
+  margin-top: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.macro-rings {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.macro-rings li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.macro-ring-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.macro-ring-value {
+  font-weight: 700;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.macro-ring-value.over {
+  color: var(--error);
+}
+
+.chip-label.protein { color: var(--protein); }
+.chip-label.carbs { color: var(--carbs); }
+.chip-label.fat { color: var(--fat); }
+
+.set-targets {
+  align-self: flex-end;
+  margin-top: 8px;
+  font-size: 0.85rem;
+}
+
+/* Gear in Today's header: a link styled like the round icon buttons. */
+.gear {
+  display: grid;
+  place-items: center;
+  margin-left: 4px;
+  color: var(--text-strong);
+}
+
+.gear svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Meal tabs: name plus that meal's kcal */
+
+.slot-tabs {
+  margin-bottom: 12px;
+}
+
+.slot-tabs button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 2px;
+  font-size: 0.85rem;
+}
+
+.tab-kcal {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--kcal);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Meal cards */
+
+.meal-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.meal-header h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--text-strong);
+}
+
+.meal-kcal {
+  font-weight: 800;
+  color: var(--kcal);
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-macros {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-card .entries {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.meal-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.add-button {
+  min-height: 36px;
+  padding: 6px 14px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.add-button:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.entries {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px; /* comfortable tap target */
+  padding: 8px 4px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.entry-row:hover {
+  background: var(--surface-muted);
+}
+
+.entry-name {
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.entry-amount {
+  font-size: 0.85rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.entry-kcal {
+  min-width: 40px;
+  text-align: right;
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.slot-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
 /* Two-option switch: Servings | Grams */
 .segmented {
   display: grid;
@@ -744,6 +1050,409 @@ textarea::placeholder {
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+}
+
+/* Three or four options: theme, meal slots */
+.segmented.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.segmented.four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* Settings */
+
+.back-link {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow:
+    0 1px 2px rgb(16 32 26 / 0.05),
+    0 4px 16px rgb(16 32 26 / 0.04);
+}
+
+.settings-card h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--text-strong);
+}
+
+.macros.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.calculated p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.calculated .unit {
+  font-size: 0.8rem;
+}
+
+.calculated strong {
+  color: var(--text-strong);
+}
+
+/* An input with its button on the same line (height, today's weight). */
+.inline-form {
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.inline-form .field {
+  flex: 1;
+}
+
+.weight-summary p {
+  margin: 2px 0 0;
+}
+
+.weight-latest {
+  font-size: 1.4rem;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.weights {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.weights li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9rem;
+}
+
+.weights li > span:first-child {
+  flex: 1;
+}
+
+.weight-value {
+  font-weight: 700;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A card's title with something on its right (pencil, range switch, month arrows). */
+.card-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* One setting as text: label, value, pencil. */
+.setting-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.setting-row .field-label {
+  min-width: 72px;
+}
+
+.setting-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A row that opens something (Change password). */
+.setting-link {
+  width: 100%;
+  border-top: none;
+  border-right: none;
+  border-left: none;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.setting-link .setting-value {
+  color: var(--accent-strong);
+  font-weight: 600;
+  text-align: right;
+}
+
+.setting-edit {
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Small Cancel / Save while editing, instead of a full-width button. */
+.edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.text-button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.small-primary {
+  min-height: 36px;
+  padding: 6px 16px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.small-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+.small-primary:disabled,
+.text-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.inline-form .small-primary {
+  min-height: 46px; /* same height as the input next to it */
+}
+
+.target-values {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.target-values li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--surface-muted);
+}
+
+.target-values strong {
+  font-size: 1.1rem;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Progress: weight chart */
+
+.segmented.compact button {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 0.8rem;
+}
+
+.chart-readout {
+  margin: 0;
+}
+
+.chart-readout strong {
+  font-size: 1.4rem;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.weight-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: pan-y; /* a horizontal drag reads the chart; a vertical one still scrolls the page */
+}
+
+.weight-chart svg:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 8px;
+}
+
+.chart-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.chart-axis {
+  fill: var(--text);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart-dot {
+  fill: var(--accent);
+  stroke: var(--surface); /* a thin ring of background so dots stay distinct on the line */
+  stroke-width: 2;
+}
+
+.chart-end-label {
+  fill: var(--text-strong);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-crosshair {
+  stroke: var(--text);
+  stroke-width: 1;
+}
+
+.chart-focus {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.chart-table summary {
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+/* Progress: month calendar */
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.calendar-weekdays span {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.calendar-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 0;
+  border: none;
+  border-radius: 12px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.calendar-day:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.calendar-day.selected {
+  background: var(--surface-muted);
+}
+
+/* The empty track is surface-muted too, so on the selected day it needs the next step to stay visible. */
+.calendar-day.selected .ring-track {
+  stroke: var(--border);
+}
+
+.calendar-number {
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.calendar-day.today .calendar-number {
+  color: var(--accent-strong);
+  font-weight: 800;
+}
+
+.mini-rings {
+  display: block;
+}
+
+.ring-legend {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+/* A short line in the ring's color, as a key (the text stays in text color). */
+.legend-key {
+  display: inline-block;
+  width: 12px;
+  height: 3px;
+  margin-left: 6px;
+  border-radius: 2px;
+}
+
+.legend-key.protein { background: var(--protein); }
+.legend-key.carbs { background: var(--carbs); }
+.legend-key.fat { background: var(--fat); }
+
+.day-detail {
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface-muted);
+}
+
+.day-detail-numbers {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.saved {
+  margin: 0;
+  color: var(--accent-strong);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.log-out {
+  display: block;
+  margin: 8px auto 0;
 }
 
 .segmented button.selected {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { archiveRecipe, createRecipe, updateRecipe } from "../api";
-import { formatGrams } from "../format";
+import { formatAmount } from "../format";
 import type { Recipe, RecipeComponent, RecipeComponentInput, RecipeInput } from "../types";
 import FoodPicker, { type PickedFood } from "./FoodPicker";
 
@@ -31,9 +31,9 @@ function lineName(line: DraftLine): string {
 
 // "150 g", "3 × 50 g" or "2 portions".
 function lineAmount(line: DraftLine): string {
-  if ("recipe" in line) return `${formatGrams(line.servings)} ${line.servings === 1 ? "portion" : "portions"}`;
-  if ("amount_g" in line) return `${formatGrams(line.amount_g)} g`;
-  return `${formatGrams(line.servings)} × ${formatGrams(line.food.serving_g ?? 0)} g`;
+  if ("recipe" in line) return formatAmount(null, line.servings, null);
+  if ("amount_g" in line) return formatAmount(line.amount_g, null, null);
+  return formatAmount(null, line.servings, line.food.serving_g);
 }
 
 // With `recipe`: edit it (PATCH). Without: create a new one (POST).

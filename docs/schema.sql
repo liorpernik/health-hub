@@ -3,11 +3,22 @@ CREATE TABLE app_user (            -- "user" is a reserved word in Postgres
   email         TEXT NOT NULL UNIQUE,
   username      TEXT NOT NULL UNIQUE CHECK (username ~ '^[a-z0-9._]{3,30}$'), -- log in with this or the email
   password_hash TEXT NOT NULL,
-  kcal_target   INTEGER,
-  protein_target INTEGER,
-  carbs_target  INTEGER,
+  protein_target INTEGER,           -- daily targets in grams; the kcal target is calculated
+  carbs_target  INTEGER,            --   from them (protein×4 + carbs×4 + fat×9), never stored
   fat_target    INTEGER,
+  height_cm     NUMERIC(5, 1) CHECK (height_cm > 0 AND height_cm <= 300),
+  units         TEXT NOT NULL DEFAULT 'metric' CHECK (units IN ('metric', 'imperial')), -- display only
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Weight over time: one value per day (logging again that day replaces it).
+CREATE TABLE weight_entry (
+  id          SERIAL PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  day         DATE NOT NULL,
+  weight_kg   NUMERIC(5, 1) NOT NULL CHECK (weight_kg > 0 AND weight_kg <= 500),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, day)
 );
 
 CREATE TABLE food_item (

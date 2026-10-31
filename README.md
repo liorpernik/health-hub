@@ -14,9 +14,11 @@ saved recipes, barcode scanning, and later a workout routine.
 | Foods: search (yours + shared), add, edit, delete, all inside the food picker | done |
 | Recipes: build from foods and other recipes, edit, delete; macros per portion | done |
 | Accounts: register, log in with username or email (JWT, 30 days), log out | done |
-| Tab bar (Today, Recipes) | done; Today is a placeholder |
+| Today: log foods and recipes to breakfast/lunch/dinner/snack, totals per meal and day | done |
+| Daily protein/carbs/fat targets (calories calculated), shown as rings on Today | done |
+| Settings: targets, height, weight history, units (kg/cm or lb/in), theme, account and password | done |
+| Progress: weight chart, month calendar with protein/carbs/fat rings per day | done |
 | Tests run by GitHub Actions on every push | done |
-| Log foods and recipes to breakfast/lunch/dinner/snack, today's totals | planned |
 | Barcode scanning (OpenFoodFacts) | planned |
 
 ## Run with Docker (recommended)
@@ -54,7 +56,17 @@ In `/docs`, click **Authorize** and log in to try them.
 | GET | `/api/hello` | – | `{"message": ...}` |
 | POST | `/api/auth/register` | `UserCreate` (email, username, password) | `UserOut`, 201; 409 if the email or username is taken |
 | POST | `/api/auth/token` | form: `username` (username or email), `password` | `{"access_token", "token_type": "bearer"}`; 401 if wrong |
-| GET | `/api/auth/me` | – | `UserOut`: who the token belongs to |
+| GET | `/api/auth/me` | – | `UserOut`: who you are, targets (`kcal_target` calculated as protein×4 + carbs×4 + fat×9), height, units |
+| PATCH | `/api/auth/me` | `ProfileUpdate` (macro targets, height, units, email; `null` clears a target or height; the username is fixed) | `UserOut`; 409 if the email is taken |
+| POST | `/api/auth/password` | `PasswordChange` (current + new password) | 204; 403 if the current password is wrong |
+| GET | `/api/weight` | – | `list[WeightEntryOut]`: your weight history, newest first |
+| PUT | `/api/weight` | `WeightEntryIn` (day, weight_kg) | `WeightEntryOut`; one per day, so the same day replaces it |
+| DELETE | `/api/weight/{id}` | – | 204 |
+| POST | `/api/log` | `LogEntryIn` (day, slot, and a food or recipe with its amount) | `LogEntryOut` with its `macros`, 201 |
+| GET | `/api/log?day=YYYY-MM-DD` | – | `DayLog`: that day's entries, `slot_totals` and `total` |
+| GET | `/api/log/summary?start=…&end=…` | – | `list[DaySummary]`: each logged day's total (at most 62 days), for the Progress calendar |
+| PATCH | `/api/log/{id}` | `LogEntryUpdate` (slot and/or amount) | `LogEntryOut` |
+| DELETE | `/api/log/{id}` | – | 204 |
 | POST | `/api/foods` | `FoodItemCreate` | `FoodItemOut`, 201 |
 | GET | `/api/foods` | – | `list[FoodItemOut]`: your own foods, by name |
 | GET | `/api/foods/search?query=` | – | `list[FoodItemOut]`: yours + shared whose name contains `query`, at most 20 |

@@ -9,6 +9,7 @@ from sqlalchemy import (
     Index,
     Numeric,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -64,16 +65,37 @@ class AppUser(Base):
     __tablename__ = "app_user"
     __table_args__ = (
         CheckConstraint("username ~ '^[a-z0-9._]{3,30}$'", name="app_user_username_valid"),
+        CheckConstraint("height_cm > 0 AND height_cm <= 300", name="app_user_height_cm_valid"),
+        CheckConstraint("units IN ('metric', 'imperial')", name="app_user_units_valid"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(Text, unique=True)
     username: Mapped[str] = mapped_column(Text, unique=True)
     password_hash: Mapped[str] = mapped_column(Text)
-    kcal_target: Mapped[int | None]
+    # Daily macro targets in grams. The kcal target isn't stored: it's calculated from these.
     protein_target: Mapped[int | None]
     carbs_target: Mapped[int | None]
     fat_target: Mapped[int | None]
+    height_cm: Mapped[Decimal | None] = mapped_column(Numeric(5, 1))
+    # How weight and height are shown; always stored in kg and cm.
+    units: Mapped[str] = mapped_column(Text, server_default=text("'metric'"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class WeightEntry(Base):
+    """Your weight on a day; one per day, so there's a history to look back on."""
+
+    __tablename__ = "weight_entry"
+    __table_args__ = (
+        CheckConstraint("weight_kg > 0 AND weight_kg <= 500", name="weight_entry_weight_kg_valid"),
+        UniqueConstraint("user_id", "day", name="weight_entry_user_day_key"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
+    day: Mapped[date] = mapped_column(Date)
+    weight_kg: Mapped[Decimal] = mapped_column(Numeric(5, 1))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

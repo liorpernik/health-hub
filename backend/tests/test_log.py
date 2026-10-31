@@ -211,6 +211,58 @@ def test_day_needs_a_valid_date(client, params):
     assert client.get("/api/log", params=params).status_code == 422
 
 
+# ---------- the summary for the Progress calendar ----------
+
+
+def summary(client, start, end):
+    return client.get("/api/log/summary", params={"start": start, "end": end})
+
+
+def test_summary_has_a_total_per_logged_day(client, egg_id, rice_id):
+    # Purpose: each day with entries gets its total; days without entries are left out.
+    log(client, day="2026-10-29", food_item_id=egg_id, amount_g=100)  # 143
+    log(client, day="2026-10-31", food_item_id=egg_id, amount_g=100)  # 143
+    log(client, day="2026-10-31", slot="lunch", food_item_id=rice_id, amount_g=150)  # 195
+
+    response = summary(client, "2026-10-01", "2026-10-31")
+
+    assert response.status_code == 200
+    days = {item["day"]: item["total"]["kcal"] for item in response.json()}
+    assert days == pytest.approx({"2026-10-29": 143, "2026-10-31": 338})
+
+
+def test_summary_matches_the_day_log(client, egg_id, soup_id):
+    # Purpose: the calendar and Today add up the same way (both use DayLog).
+    log(client, food_item_id=egg_id, servings=3)
+    log(client, slot="dinner", recipe_id=soup_id, servings=1.5)
+
+    (item,) = summary(client, DAY, DAY).json()
+
+    assert item["total"] == day_log(client)["total"]
+
+
+def test_summary_range_is_inclusive_and_yours_only(client, db, other_user, egg_id):
+    # Purpose: start and end days count; days outside, and other users' entries, don't.
+    log(client, day="2026-10-01", food_item_id=egg_id, amount_g=100)
+    log(client, day="2026-10-31", food_item_id=egg_id, amount_g=100)
+    log(client, day="2026-11-01", food_item_id=egg_id, amount_g=100)
+    db.add(LogEntry(user_id=other_user.id, day=date(2026, 10, 15), slot="lunch", food_item_id=egg_id, amount_g=100))
+    db.flush()
+
+    days = [item["day"] for item in summary(client, "2026-10-01", "2026-10-31").json()]
+
+    assert days == ["2026-10-01", "2026-10-31"]
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [("2026-10-31", "2026-10-01"), ("2026-01-01", "2026-12-31"), ("2026-10-01", "soon")],
+)
+def test_summary_rejects_bad_ranges(client, start, end):
+    # Purpose: backwards, too long (over 62 days) or not-a-date ranges are a 422.
+    assert summary(client, start, end).status_code == 422
+
+
 # ---------- changing ----------
 
 

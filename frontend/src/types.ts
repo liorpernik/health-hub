@@ -51,11 +51,75 @@ export type RecipeInput = {
   components: RecipeComponentInput[];
 };
 
+// The four parts of a day (Slot in the backend).
+export type Slot = "breakfast" | "lunch" | "dinner" | "snack";
+
+// Matches LogEntryOut: something eaten, with its macros.
+export type LogEntry = {
+  id: number;
+  day: string; // "2026-10-31"
+  slot: Slot;
+  food_item_id: number | null;
+  recipe_id: number | null;
+  amount_g: number | null;
+  servings: number | null;
+  food_item: Food | null;
+  recipe: Recipe | null;
+  macros: Macros | null;
+};
+
+// Matches DayLog: everything the Today screen shows.
+export type DayLog = {
+  day: string;
+  entries: LogEntry[];
+  slot_totals: Record<Slot, Macros>;
+  total: Macros;
+};
+
+// Matches DaySummary: one logged day's total, for the Progress calendar.
+export type DaySummary = { day: string; total: Macros };
+
+// What we send to log something (LogEntryIn): where, plus one of the three shapes.
+export type LogEntryInput = { day: string; slot: Slot } & (
+  | { food_item_id: number; amount_g: number }
+  | { food_item_id: number; servings: number }
+  | { recipe_id: number; servings: number }
+);
+
+// What PATCH takes (LogEntryUpdate): move it, and/or change the amount.
+export type LogEntryChanges = { slot?: Slot; amount_g?: number; servings?: number };
+
+// Daily targets in grams; null means "not set".
+export type MacroTargets = {
+  protein_target: number | null;
+  carbs_target: number | null;
+  fat_target: number | null;
+};
+
+// The macro targets plus the kcal target the backend calculates from them (read-only).
+export type Targets = MacroTargets & { kcal_target: number | null };
+
+export type Units = "metric" | "imperial";
+
 // Matches UserOut: never includes the password hash.
-export type User = { id: number; email: string; username: string };
+export type User = {
+  id: number;
+  email: string;
+  username: string;
+  height_cm: number | null; // always cm; `units` only changes how it's shown
+  units: Units;
+} & Targets;
+
+// What PATCH /api/auth/me takes (ProfileUpdate): any of these. No kcal_target: it's calculated.
+// The username isn't here: it's chosen once, at registration.
+export type ProfileChanges = Partial<MacroTargets & { email: string; height_cm: number | null; units: Units }>;
+
+// Matches WeightEntryOut: your weight on one day, always in kg.
+export type WeightEntry = { id: number; day: string; weight_kg: number };
 
 // What App's layout hands to every page (read with useOutletContext).
-export type LayoutContext = { user: User; logOut: () => void };
+// `setUser` replaces the logged-in user after a change, e.g. new targets.
+export type LayoutContext = { user: User; logOut: () => void; setUser: (user: User) => void };
 
 // One entry of FastAPI's 422 response: which field failed, and why.
 export type FieldError = { loc: (string | number)[]; msg: string };

@@ -7,6 +7,9 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, PlainSerializer, co
 # Exact Decimal in Python, but sent to the frontend as a JSON number (Pydantic's default is a string).
 JsonDecimal = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
 
+# How weight and height are shown; same values as the app_user_units_valid CHECK.
+Units = Literal["metric", "imperial"]
+
 class UserBase(BaseModel):
     email: EmailStr = Field(description="The user's email address")
 
@@ -27,6 +30,69 @@ class UserCreate(UserBase):
     
 class UserOut(UserBase):
     username: str
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    # Daily targets in grams; None means "not set".
+    protein_target: int | None
+    carbs_target: int | None
+    fat_target: int | None
+    height_cm: JsonDecimal | None
+    units: Units
+
+    @computed_field
+    @property
+    def kcal_target(self) -> int | None:
+        """Calculated, never typed in: protein and carbs have 4 kcal per gram, fat has 9.
+        Only when all three are set; part of them would give a misleadingly low target."""
+        if self.protein_target is None or self.carbs_target is None or self.fat_target is None:
+            return None
+        return self.protein_target * 4 + self.carbs_target * 4 + self.fat_target * 9
+
+
+class ProfileUpdate(BaseModel):
+    """PATCH /api/auth/me: change any of these. null clears a target or the height.
+    The kcal target can't be sent: it's calculated (unknown fields are a 422, so it isn't silently ignored)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr | None = None
+    # No username: it's chosen once, at registration.
+    protein_target: int | None = Field(None, ge=0, le=1000)
+    carbs_target: int | None = Field(None, ge=0, le=1000)
+    fat_target: int | None = Field(None, ge=0, le=1000)
+    height_cm: JsonDecimal | None = Field(None, gt=0, le=300)
+    units: Units | None = None
+
+    # Same cleanup as at registration, so "Lior@X.com" is stored the same way.
+    @field_validator("email")
+    @classmethod
+    def email_lowercase(cls, value: str | None) -> str | None:
+        return value.lower() if value is not None else None
+
+    @field_validator("email", "units")
+    @classmethod
+    def not_null(cls, value):
+        # Leaving one out means "don't change it"; these can't be cleared.
+        if value is None:
+            raise ValueError("cannot be null")
+        return value
+
+
+class PasswordChange(BaseModel):
+    """POST /api/auth/password: the current password proves it's really you, not just a stolen token."""
+
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class WeightEntryIn(BaseModel):
+    day: date = Field(description="The user's local date, like log entries")
+    # Any precision is accepted (e.g. converted from pounds); the NUMERIC(5, 1) column rounds to 0.1 kg.
+    weight_kg: JsonDecimal = Field(gt=0, le=500)
+
+
+class WeightEntryOut(WeightEntryIn):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -358,3 +424,10 @@ class DayLog(BaseModel):
     def total(self) -> Macros:
         """The whole day."""
         return self._total(self.entries)
+
+
+class DaySummary(BaseModel):
+    """One day's total, for the Progress calendar (no entries, so a whole month stays small)."""
+
+    day: date
+    total: Macros
