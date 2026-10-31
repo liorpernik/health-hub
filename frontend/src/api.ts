@@ -1,4 +1,4 @@
-import type { FieldError, Food, Recipe, RecipeInput } from "./types";
+import type { FieldError, Food, Recipe, RecipeInput, User } from "./types";
 
 // An error with a message that can be shown to the user as is.
 export class ApiError extends Error {
@@ -10,11 +10,62 @@ export class ApiError extends Error {
   }
 }
 
-// Sends a request and returns the parsed JSON, or throws an ApiError.
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
+// ---------- The login token ----------
+
+const TOKEN_KEY = "token";
+
+// localStorage can throw (e.g. private mode with storage blocked), so every access is guarded.
+export function getToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveToken(token: string) {
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    // Not saved: you stay logged in until the page is reloaded.
+  }
+}
+
+// Logging out is only this: the browser forgets its copy of the token.
+export function clearToken() {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Nothing to remove.
+  }
+}
+
+// App sets this, so a 401 anywhere sends you back to the login screen.
+let onLoggedOut: () => void = () => {};
+export function setLoggedOutHandler(handler: () => void) {
+  onLoggedOut = handler;
+}
+
+// fetch, plus "Authorization: Bearer <token>" when logged in.
+// A 401 on a request that sent a token means the login expired or is invalid.
+export async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const token = getToken();
+  const headers = new Headers(init.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+
+  const response = await fetch(url, { ...init, headers });
+  if (response.status === 401 && token) {
+    clearToken();
+    onLoggedOut();
+  }
+  return response;
+}
+
+// Sends a JSON request and returns the parsed JSON, or throws an ApiError.
+async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const response = await apiFetch(url, {
     ...init,
-    headers: init?.body ? { "Content-Type": "application/json" } : undefined,
+    headers: init.body && typeof init.body === "string" ? { "Content-Type": "application/json" } : undefined,
   });
 
   if (!response.ok) {
@@ -32,6 +83,29 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : response.json();
 }
 
+// ---------- Auth ----------
+
+// `login` is a username or an email. OAuth2 says the login is a form, not JSON,
+// and calls the field "username" whichever of the two it holds.
+export async function logIn(login: string, password: string): Promise<void> {
+  const { access_token } = await request<{ access_token: string }>("/api/auth/token", {
+    method: "POST",
+    body: new URLSearchParams({ username: login, password }),
+  });
+  saveToken(access_token);
+}
+
+export function register(account: { email: string; username: string; password: string }): Promise<User> {
+  return request("/api/auth/register", { method: "POST", body: JSON.stringify(account) });
+}
+
+// Who the saved token belongs to; 401 (and logged out) if it's no longer valid.
+export function fetchMe(): Promise<User> {
+  return request("/api/auth/me");
+}
+
+// ---------- Foods ----------
+
 export function fetchFoods(): Promise<Food[]> {
   return request("/api/foods");
 }
@@ -45,6 +119,8 @@ export function deleteFood(id: number): Promise<void> {
 export function searchFoods(query: string): Promise<Food[]> {
   return request(`/api/foods/search?${new URLSearchParams({ query })}`);
 }
+
+// ---------- Recipes ----------
 
 export function fetchRecipes(): Promise<Recipe[]> {
   return request("/api/recipes");

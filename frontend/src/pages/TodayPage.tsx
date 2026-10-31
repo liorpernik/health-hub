@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useOutletContext } from "react-router";
+import type { LayoutContext } from "../types";
 
 export default function TodayPage() {
+  const { user, logOut } = useOutletContext<LayoutContext>();
   // Read the clock once, when the page opens, not on every render.
   const [today] = useState(() =>
     new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }),
@@ -10,8 +12,13 @@ export default function TodayPage() {
   return (
     <>
       <header className="page-header">
-        <p className="eyebrow">{today}</p>
-        <h1>Today</h1>
+        <div className="account-row">
+          <p className="eyebrow">{today}</p>
+          <button type="button" className="link-button account-button" onClick={logOut}>
+            Log out
+          </button>
+        </div>
+        <h1>Hi, {user.username}</h1>
       </header>
 
       <div className="empty">

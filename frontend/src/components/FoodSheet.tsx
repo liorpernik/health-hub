@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { deleteFood } from "../api";
+import { apiFetch, deleteFood } from "../api";
 import type { FieldError, Food } from "../types";
 
 // The text inside each input. Inputs always hold text, even number inputs,
@@ -140,7 +140,8 @@ export default function FoodSheet({ open, food, onClose, onSaved, onDeleted }: P
     setSaving(true);
     setErrors([]);
     try {
-      const response = await fetch(isEditing ? `/api/foods/${food.id}` : "/api/foods", {
+      // apiFetch, not fetch: it adds the login token.
+      const response = await apiFetch(isEditing ? `/api/foods/${food.id}` : "/api/foods", {
         method: isEditing ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(requestBody),

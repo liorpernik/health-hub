@@ -10,7 +10,32 @@ a {
   font-weight: 600;
 }
 
+/* Login screen: no tab bar, so no extra bottom room */
+
+main.login {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: calc(32px + env(safe-area-inset-bottom));
+}
+
+main.login .page-header {
+  margin: 24px 0 0;
+}
+
 /* Header */
+
+.account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.account-button {
+  margin: 0;
+  padding: 4px 0;
+  font-size: 0.85rem;
+}
 
 .page-header {
   margin-bottom: 20px;

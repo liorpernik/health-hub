@@ -51,5 +51,11 @@ export type RecipeInput = {
   components: RecipeComponentInput[];
 };
 
+// Matches UserOut: never includes the password hash.
+export type User = { id: number; email: string; username: string };
+
+// What App's layout hands to every page (read with useOutletContext).
+export type LayoutContext = { user: User; logOut: () => void };
+
 // One entry of FastAPI's 422 response: which field failed, and why.
 export type FieldError = { loc: (string | number)[]; msg: string };
