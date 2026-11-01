@@ -88,7 +88,6 @@ class PasswordChange(BaseModel):
 
 class WeightEntryIn(BaseModel):
     day: date = Field(description="The user's local date, like log entries")
-    # Any precision is accepted (e.g. converted from pounds); the NUMERIC(5, 1) column rounds to 0.1 kg.
     weight_kg: JsonDecimal = Field(gt=0, le=500)
 
 

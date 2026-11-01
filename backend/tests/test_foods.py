@@ -1,4 +1,5 @@
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from models import AppUser, FoodItem
 
@@ -198,3 +199,41 @@ def test_update_other_users_food_is_not_found(client, db, other_users_food):
     assert response.status_code == 404
     db.refresh(other_users_food)
     assert other_users_food.name == "theirs"
+
+
+def tzameret_food(source_id):
+    return FoodItem(name="ביצה", source="tzameret", source_id=source_id, **{k: v for k, v in EGG.items() if k != "name"})
+
+
+def test_tzameret_food_is_allowed(db):
+    # Purpose: the new source passes the CHECK, as a shared food (no owner) with its Tzameret code.
+    food = tzameret_food("1561")
+    db.add(food)
+    db.flush()
+
+    assert food.id is not None
+
+
+def test_same_source_id_twice_is_rejected(db):
+    # Purpose: the unique (source, source_id) pair, which lets a re-run of the import
+    # update a food instead of adding it a second time.
+    db.add(tzameret_food("1561"))
+    db.flush()
+
+    with pytest.raises(IntegrityError), db.begin_nested():
+        db.add(tzameret_food("1561"))
+        db.flush()
+
+
+def test_same_source_id_in_another_source_is_allowed(db):
+    # Purpose: ids are only unique inside their own source.
+    db.add(tzameret_food("1561"))
+    db.add(FoodItem(name="egg", source="usda", source_id="1561", **{k: v for k, v in EGG.items() if k != "name"}))
+    db.flush()
+
+
+def test_manual_foods_without_source_id_dont_collide(client):
+    # Purpose: manual foods all have source_id NULL; Postgres treats NULLs as different,
+    # so the unique pair doesn't stop you adding a second food.
+    assert client.post("/api/foods", json=EGG).status_code == 201
+    assert client.post("/api/foods", json={**EGG, "name": "egg 2"}).status_code == 201

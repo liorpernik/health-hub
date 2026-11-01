@@ -22,6 +22,7 @@ class FoodSource(StrEnum):
     MANUAL = "manual"
     OPENFOODFACTS = "openfoodfacts"
     USDA = "usda"
+    TZAMERET = "tzameret"
 
 class FoodItem(Base):
     __tablename__ = "food_item"
@@ -33,7 +34,7 @@ class FoodItem(Base):
         CheckConstraint("serving_g > 0", name="food_item_serving_g_positive"),
         CheckConstraint("btrim(name) != ''", name="food_item_name_non_empty"),
         CheckConstraint(
-            "source IN ('manual', 'openfoodfacts', 'usda')",
+            "source IN ('manual', 'openfoodfacts', 'usda', 'tzameret')",
             name="food_item_source_valid",
         ),
         CheckConstraint(
@@ -46,6 +47,7 @@ class FoodItem(Base):
             unique=True,
             postgresql_where=text("barcode IS NOT NULL AND barcode <> ''"),
         ),
+        UniqueConstraint("source", "source_id", name="food_item_source_source_id_key"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -53,6 +55,7 @@ class FoodItem(Base):
     brand: Mapped[str | None] = mapped_column(Text)
     barcode: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str] = mapped_column(Text)
+    source_id: Mapped[str | None] = mapped_column(Text)
     kcal_100g: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     protein_100g: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     carbs_100g: Mapped[Decimal] = mapped_column(Numeric(10, 2))

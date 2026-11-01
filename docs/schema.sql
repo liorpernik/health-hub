@@ -26,14 +26,16 @@ CREATE TABLE food_item (
   name          TEXT NOT NULL CHECK (btrim(name) <> ''),
   brand         TEXT,
   barcode       TEXT,
-  source        TEXT NOT NULL CHECK (source IN ('manual', 'openfoodfacts', 'usda')),
+  source        TEXT NOT NULL CHECK (source IN ('manual', 'openfoodfacts', 'usda', 'tzameret')),
+  source_id     TEXT,
   kcal_100g     NUMERIC(10, 2) NOT NULL CHECK (kcal_100g >= 0),
   protein_100g  NUMERIC(10, 2) NOT NULL CHECK (protein_100g >= 0),
   carbs_100g    NUMERIC(10, 2) NOT NULL CHECK (carbs_100g >= 0),
   fat_100g      NUMERIC(10, 2) NOT NULL CHECK (fat_100g >= 0),
   serving_g     NUMERIC(10, 2) CHECK (serving_g > 0),
   user_id       INTEGER REFERENCES app_user(id) ON DELETE CASCADE,
-  CHECK ((source = 'manual') = (user_id IS NOT NULL))
+  CHECK ((source = 'manual') = (user_id IS NOT NULL)),
+  UNIQUE (source, source_id)  -- the food's id in its source
 );
 
 -- A user's saved recipe: foods and other recipes combined. The day's
