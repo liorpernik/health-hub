@@ -2,13 +2,23 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, PlainSerializer, computed_field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    PlainSerializer,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 # Exact Decimal in Python, but sent to the frontend as a JSON number (Pydantic's default is a string).
 JsonDecimal = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
 
 # How weight and height are shown; same values as the app_user_units_valid CHECK.
 Units = Literal["metric", "imperial"]
+
 
 class UserBase(BaseModel):
     email: EmailStr = Field(description="The user's email address")
@@ -17,7 +27,8 @@ class UserBase(BaseModel):
     @classmethod
     def email_lowercase(cls, value: str) -> str:
         return value.lower()
-    
+
+
 class UserCreate(UserBase):
     username: str = Field(pattern=r"^[a-z0-9._]{3,30}$")
     password: str = Field(min_length=8, max_length=128, description="The user's password")
@@ -27,7 +38,7 @@ class UserCreate(UserBase):
     def username_lowercase(cls, value: str) -> str:
         return value.lower() if isinstance(value, str) else value
 
-    
+
 class UserOut(UserBase):
     username: str
     model_config = ConfigDict(from_attributes=True)
@@ -96,9 +107,11 @@ class WeightEntryOut(WeightEntryIn):
 
     id: int
 
+
 class Token(BaseModel):
     access_token: str
     token_type: str
+
 
 class FoodItemBase(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -121,6 +134,7 @@ class FoodItemBase(BaseModel):
 
 class FoodItemCreate(FoodItemBase):
     pass
+
 
 class FoodItemUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -240,7 +254,6 @@ class FoodItemOut(FoodItemBase):
         )
 
 
-
 class RecipeComponentIn(BaseModel):
     """One line of a recipe, as the client sends it: a food in grams or servings, or another recipe in portions."""
 
@@ -322,7 +335,7 @@ class RecipeOut(RecipeBase):
 
     id: int
     components: list[RecipeComponentOut]
-    
+
     @computed_field
     @property
     def per_serving(self) -> Macros | None:
