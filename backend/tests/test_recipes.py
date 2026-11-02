@@ -339,6 +339,49 @@ def test_search_foods_finds_yours_and_shared(client, db, egg_id, other_user):
     assert [food["name"] for food in response.json()] == ["egg", "egg white"]
 
 
-def test_search_foods_empty_query_is_rejected(client):
-    # Purpose: an empty search is a 422 instead of returning every food.
-    assert client.get("/api/foods/search", params={"query": ""}).status_code == 422
+@pytest.mark.parametrize("query", ["", "   "])
+def test_search_foods_empty_query_is_rejected(client, query):
+    # Purpose: an empty search (or only spaces, which has no words) is a 422 instead of returning every food.
+    assert client.get("/api/foods/search", params={"query": query}).status_code == 422
+
+
+def test_search_foods_matches_every_word_in_any_order(client, db):
+    # Purpose: the words don't need to be next to each other or in order, but all must be there.
+    db.add(FoodItem(name="שמן ליפתית - קנולה", source="tzameret", kcal_100g=884, protein_100g=0, carbs_100g=0, fat_100g=100))
+    db.add(FoodItem(name="שמן זית", source="tzameret", kcal_100g=884, protein_100g=0, carbs_100g=0, fat_100g=100))
+    db.flush()
+
+    def names(query):
+        return [food["name"] for food in client.get("/api/foods/search", params={"query": query}).json()]
+
+    assert names("שמן קנולה") == ["שמן ליפתית - קנולה"]
+    assert names("  קנולה   שמן ") == ["שמן ליפתית - קנולה"]  # any order, extra spaces ignored
+    assert names("שמן") == ["שמן זית", "שמן ליפתית - קנולה"]
+
+
+def shared_food(name):
+    return FoodItem(name=name, source="tzameret", kcal_100g=1, protein_100g=1, carbs_100g=1, fat_100g=1)
+
+
+def test_search_puts_names_starting_with_the_query_first_then_shorter_ones(client, db):
+    # Purpose: "חלב" should list milk before "ביצה חלבון", even though ב sorts before ח;
+    # among the milks, the shorter (plainer) name comes first.
+    db.add_all([shared_food("ביצה חלבון"), shared_food("חלב 3% שומן"), shared_food("חלב אם")])
+    db.flush()
+
+    response = client.get("/api/foods/search", params={"query": "חלב"})
+
+    assert [food["name"] for food in response.json()] == ["חלב אם", "חלב 3% שומן", "ביצה חלבון"]
+
+
+def test_search_puts_your_own_foods_first(client, db):
+    # Purpose: a food you created is probably the one you want, even with a longer name
+    # that doesn't start with the query.
+    db.add(shared_food("חלב"))
+    db.flush()
+    mine = client.post("/api/foods", json={"name": "קפה עם חלב", "kcal_100g": 30, "protein_100g": 2,
+                                           "carbs_100g": 3, "fat_100g": 1}).json()
+
+    response = client.get("/api/foods/search", params={"query": "חלב"})
+
+    assert [food["name"] for food in response.json()] == [mine["name"], "חלב"]
