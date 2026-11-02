@@ -22,7 +22,7 @@ saved recipes, barcode scanning, and later a workout routine.
 | Settings: targets, height, weight history, units (kg/cm or lb/in), theme, account and password | done |
 | Progress: weight chart, month calendar with protein/carbs/fat rings per day | done |
 | Tests run by GitHub Actions on every push | done |
-| Portions: log in spoons, cups and units (`food_portion`) | planned |
+| Picker suggests the amount you logged last time (grams or servings) | done |
 | HTTPS for the dev server, so the camera works on a phone | planned |
 | Workout routine | later |
 
@@ -36,7 +36,7 @@ docker compose exec backend alembic upgrade head    # create/update the tables
 
 | Service | URL |
 |---|---|
-| Frontend | http://localhost:5173 |
+| Frontend | https://localhost:5173 |
 | API docs (try the endpoints) | http://localhost:8000/docs |
 | Postgres | localhost:5432 (user, password and db name from `.env`) |
 
@@ -46,6 +46,14 @@ or `package.json`.
 
 Open the frontend and use **Create account**; everything you add belongs to
 that account.
+
+**HTTPS and the phone.** The dev server uses https with a self-signed
+certificate (`@vitejs/plugin-basic-ssl`), because phones allow the camera
+(barcode scanning) only on https pages. Each browser warns once that the
+connection is not private: choose *Advanced → Proceed* (Chrome) or *Show
+details → visit this website* (Safari). To use the app on your phone, connect
+it to the same Wi-Fi and open `https://<your PC's IP>:5173` (find the IP with
+`ipconfig`, "IPv4 Address").
 
 Stop with `docker compose down`. `docker compose down -v` also deletes the
 database volume, and all data with it.
@@ -76,6 +84,7 @@ In `/docs`, click **Authorize** and log in to try them.
 | GET | `/api/foods` | – | `list[FoodItemOut]`: your own foods, by name |
 | GET | `/api/foods/search?query=` | – | `list[FoodItemOut]`: yours + shared whose name contains every word of `query`; yours first, then names starting with the first word, then shorter names; at most 20 |
 | POST | `/api/foods/barcode/{barcode}` | – | `FoodItemOut`: yours, else the shared one, else fetched from OpenFoodFacts and saved as shared; 404 unknown, 422 no nutrition facts (`detail.draft` has name, brand, serving), 502 OpenFoodFacts down |
+| GET | `/api/foods/{id}/last-amount` | – | `LogEntryOut` or `null`: your newest log entry of this food (latest day, then latest added), to suggest the same amount |
 | GET | `/api/foods/openfoodfacts?query=` | – | `list[OpenFoodFactsProduct]` (barcode, name, brand): OpenFoodFacts products sold in Israel, at most 20; nothing saved; 502 when it's down or rate-limiting |
 | PATCH | `/api/foods/{id}` | `FoodItemUpdate` (only changed fields) | `FoodItemOut`; 404 if missing or not yours |
 | DELETE | `/api/foods/{id}` | – | 204; 409 if a recipe or a logged day uses it |
@@ -156,7 +165,7 @@ fastapi dev main.py                 # http://127.0.0.1:8000
 
 cd frontend
 npm install                         # first time / when deps change
-npm run dev                         # http://localhost:5173, proxies /api to :8000
+npm run dev                         # https://localhost:5173, proxies /api to :8000
 ```
 
 Stop the Docker `backend` and `frontend` first (`docker compose stop backend frontend`),
