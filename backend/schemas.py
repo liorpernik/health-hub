@@ -162,6 +162,14 @@ class FoodItemUpdate(BaseModel):
         return value or None
 
 
+class OpenFoodFactsProduct(BaseModel):
+    """A search result from OpenFoodFacts. Not saved: picking it calls POST /api/foods/barcode/{barcode}."""
+
+    barcode: str
+    name: str
+    brand: str | None
+
+
 class Macros(BaseModel):
     kcal: JsonDecimal
     protein: JsonDecimal

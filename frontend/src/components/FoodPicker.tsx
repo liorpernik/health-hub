@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ApiError, fetchFoods, lookUpBarcode, searchFoods } from "../api";
+import { ApiError, fetchFoods, lookUpBarcode, searchFoods, searchOpenFoodFacts } from "../api";
 import { formatGrams, formatKcal } from "../format";
-import type { Food, FoodDraft } from "../types";
+import type { Food, FoodDraft, OpenFoodFactsProduct } from "../types";
 import BarcodeScanner from "./BarcodeScanner";
 import { EditButton } from "./CardParts";
 import FoodSheet from "./FoodSheet";
@@ -33,6 +33,13 @@ type BarcodeStatus =
   | { state: "missing"; barcode: string; message: string }
   | { state: "failed"; message: string };
 
+// The OpenFoodFacts search, kept with the text it was for: shown only while the box still has that text.
+type OffSearch =
+  | { state: "idle" }
+  | { state: "searching"; query: string }
+  | { state: "done"; query: string; products: OpenFoodFactsProduct[] }
+  | { state: "failed"; query: string; message: string };
+
 // A simple barcode drawn inline, like the tab icons.
 const BARCODE_ICON = "M4 6v12M7 6v12M10 6v12M14 6v12M16 6v12M20 6v12";
 
@@ -58,6 +65,7 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
   const [foodSheet, setFoodSheet] = useState<FoodSheetState>({ mode: "closed" });
   const [scanning, setScanning] = useState(false);
   const [barcodeStatus, setBarcodeStatus] = useState<BarcodeStatus>({ state: "idle" });
+  const [offSearch, setOffSearch] = useState<OffSearch>({ state: "idle" });
   // Counts lookups, so an answer that arrives after closing the picker (or a newer scan) is ignored.
   const lookupCount = useRef(0);
 
@@ -130,6 +138,7 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
     setSearchError(null);
     setSelected(null);
     setBarcodeStatus({ state: "idle" });
+    setOffSearch({ state: "idle" });
     lookupCount.current++;
     onClose();
   }
@@ -157,6 +166,15 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
           setBarcodeStatus({ state: "failed", message: error.message });
         }
       });
+  }
+
+  // Only on a tap: OpenFoodFacts allows few searches a minute.
+  function handleOffSearch() {
+    const searchedQuery = trimmedQuery;
+    setOffSearch({ state: "searching", query: searchedQuery });
+    searchOpenFoodFacts(searchedQuery)
+      .then((products) => setOffSearch({ state: "done", query: searchedQuery, products }))
+      .catch((error: Error) => setOffSearch({ state: "failed", query: searchedQuery, message: error.message }));
   }
 
   function handleAdd(event: FormEvent<HTMLFormElement>) {
@@ -195,6 +213,8 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
   const editingFood = foodSheet.mode === "edit" ? foodSheet.food : undefined;
   const addingBarcode = foodSheet.mode === "add" ? foodSheet.barcode : undefined;
   const addingDraft = foodSheet.mode === "add" ? foodSheet.draft : undefined;
+  // The OpenFoodFacts search for what's in the box now; an older one is hidden, and the button comes back.
+  const currentOffSearch = offSearch.state !== "idle" && offSearch.query === trimmedQuery ? offSearch : null;
 
   return (
     <>
@@ -343,6 +363,44 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
                     </li>
                   ))}
                 </ul>
+              )}
+
+              {/* Your database first; OpenFoodFacts only when you ask, for products it doesn't have yet. */}
+              {trimmedQuery !== "" && !isSearching && (!currentOffSearch || currentOffSearch.state === "failed") && (
+                <button type="button" className="link-button" onClick={handleOffSearch}>
+                  Search OpenFoodFacts for “{trimmedQuery}”
+                </button>
+              )}
+              {currentOffSearch?.state === "searching" && <p className="hint">Searching OpenFoodFacts…</p>}
+              {currentOffSearch?.state === "failed" && (
+                <p className="errors" role="alert">
+                  {currentOffSearch.message}
+                </p>
+              )}
+              {currentOffSearch?.state === "done" && (
+                <>
+                  <h3 className="list-title">From OpenFoodFacts</h3>
+                  {currentOffSearch.products.length === 0 ? (
+                    <p className="hint">OpenFoodFacts has no products sold in Israel matching “{trimmedQuery}”.</p>
+                  ) : (
+                    <ul className="pick-list">
+                      {currentOffSearch.products.map((product) => (
+                        <li key={product.barcode}>
+                          {/* Picking looks the barcode up like a scan: it's saved, then "How much?". */}
+                          <button type="button" className="pick-row" onClick={() => handleBarcode(product.barcode)}>
+                            <span className="pick-name">
+                              {product.name}
+                              {product.brand && <span className="pick-brand"> · {product.brand}</span>}
+                            </span>
+                            <span className="pick-meta">
+                              <span className="tag">openfoodfacts</span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
               )}
 
               <button type="button" className="link-button" onClick={() => setFoodSheet({ mode: "add" })}>

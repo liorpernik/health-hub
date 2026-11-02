@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from auth import create_access_token, get_current_user_id, hash_password, verify_password
 from db import get_db
 from models import AppUser, FoodItem, FoodSource, LogEntry, Recipe, RecipeComponent, WeightEntry
-from openfoodfacts import get_product, to_food_info, to_food_values
+from openfoodfacts import get_product, search_products, to_food_info, to_food_values, to_search_result
 from schemas import (
     DayLog,
     DaySummary,
@@ -21,6 +21,7 @@ from schemas import (
     LogEntryIn,
     LogEntryOut,
     LogEntryUpdate,
+    OpenFoodFactsProduct,
     RecipeComponentIn,
     RecipeCreate,
     RecipeOut,
@@ -67,17 +68,38 @@ def list_food_items(db: SessionDep, user_id: CurrentUserId):
 
 
 @app.get("/api/foods/search", response_model=list[FoodItemOut])
-def search_food_items(query: Annotated[str, Query(min_length=1)], db: SessionDep, user_id: CurrentUserId):
+def search_food_items(query: Annotated[str, Query(pattern=r"\S")], db: SessionDep, user_id: CurrentUserId):
+    # Every word must appear somewhere in the name, in any order:
+    words = query.split()
+    word_matches = [FoodItem.name.ilike(f"%{word}%") for word in words]
     stmt = (
         select(FoodItem)
         .where(
             or_(FoodItem.user_id == user_id, FoodItem.user_id.is_(None)),  # yours or shared
-            FoodItem.name.ilike(f"%{query}%"),
+            *word_matches,
         )
-        .order_by(FoodItem.name.asc())
-        .limit(20)
+        .order_by(
+            FoodItem.user_id.is_(None),  # your own foods first (False sorts before True)
+            FoodItem.name.ilike(f"{words[0]}%").desc(),  # then names that start with the first word
+            func.length(FoodItem.name),  # then shorter names: the plain food before its variants
+            FoodItem.name,  # then alphabetical, so equal results keep a stable order
+        )
+        .limit(50)
     )
     return db.scalars(stmt).all()
+
+
+# Declared before /api/foods/{food_id}: FastAPI tries routes in order, and "openfoodfacts" would
+# otherwise be read as a food_id (and rejected with 422 because it isn't a number).
+@app.get("/api/foods/openfoodfacts", response_model=list[OpenFoodFactsProduct])
+def search_openfoodfacts(query: Annotated[str, Query(pattern=r"\S")], user_id: CurrentUserId):
+    """Products sold in Israel whose name matches. Nothing is saved until you pick one."""
+    try:
+        products = search_products(query)
+    except requests.RequestException:
+        raise HTTPException(status_code=502, detail="OpenFoodFacts is unavailable, try again later")
+    results = [to_search_result(product) for product in products]
+    return [result for result in results if result is not None]
 
 
 @app.get("/api/foods/{food_id}", response_model=FoodItemOut)

@@ -6,6 +6,7 @@ import type {
   LogEntry,
   LogEntryChanges,
   LogEntryInput,
+  OpenFoodFactsProduct,
   ProfileChanges,
   Recipe,
   RecipeInput,
@@ -170,6 +171,13 @@ export function searchFoods(query: string): Promise<Food[]> {
 // 422: it has no nutrition facts, and the error's detail.draft has what it does know (a FoodDraft).
 export function lookUpBarcode(barcode: string): Promise<Food> {
   return request(`/api/foods/barcode/${barcode}`, { method: "POST" });
+}
+
+// Products sold in Israel whose name matches, straight from OpenFoodFacts; nothing is saved.
+// OpenFoodFacts allows about 10 searches a minute, so call this on a tap, never while typing.
+// 502 when it's down or rate-limiting us.
+export function searchOpenFoodFacts(query: string): Promise<OpenFoodFactsProduct[]> {
+  return request(`/api/foods/openfoodfacts?${new URLSearchParams({ query })}`);
 }
 
 // ---------- Recipes ----------

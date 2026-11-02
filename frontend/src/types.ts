@@ -15,6 +15,9 @@ export type Food = {
   per_serving: Macros | null; // calculated by the backend; null without serving_g
 };
 
+// Matches OpenFoodFactsProduct: a search result, not saved until picked.
+export type OpenFoodFactsProduct = { barcode: string; name: string; brand: string | null };
+
 // What OpenFoodFacts knows about a product without nutrition facts (the 422 from a barcode lookup).
 export type FoodDraft = { name: string; brand: string | null; serving_g: number | null };
 

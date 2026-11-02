@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 
 import requests
@@ -8,6 +9,13 @@ API_URL = "https://world.openfoodfacts.org/api/v2/product"
 USER_AGENT = "HealthHub/0.1 (personal project)"  # OFF asks every app to name itself
 KJ_PER_KCAL = Decimal("4.184")
 
+SEARCH_URL = "https://world.openfoodfacts.org/cgi/search.pl"
+# Only products sold in Israel: without it, "cottage" finds Danone and Mercadona before Tnuva.
+ISRAEL_ONLY = {"tagtype_0": "countries", "tag_contains_0": "contains", "tag_0": "israel"}
+SEARCH_FIELDS = "code,product_name,product_name_he,brands"  # only what a result row shows
+# The barcodes POST /api/foods/barcode/{barcode} accepts; OFF has some odd codes that aren't real barcodes.
+BARCODE = re.compile(r"\d{8,14}")
+
 
 def get_product(barcode: str) -> dict | None:
     """Fetch one product from OpenFoodFacts, or None if it doesn't know the barcode."""
@@ -16,6 +24,27 @@ def get_product(barcode: str) -> dict | None:
         return None
     response.raise_for_status()  # any other error: the endpoint turns it into a 502
     return response.json()["product"]
+
+
+def search_products(query: str) -> list[dict]:
+    """Search OpenFoodFacts by name: up to 20 products sold in Israel.
+
+    OFF allows about 10 searches a minute and then answers with an HTML page instead of JSON;
+    that raises requests.JSONDecodeError, a RequestException like any other failure.
+    """
+    params = {"search_terms": query, "json": 1, "page_size": 20, "fields": SEARCH_FIELDS, **ISRAEL_ONLY}
+    response = requests.get(SEARCH_URL, params=params, headers={"User-Agent": USER_AGENT}, timeout=10)
+    response.raise_for_status()
+    return response.json()["products"]
+
+
+def to_search_result(product: dict) -> dict | None:
+    """One search result for the picker, or None if it can't be picked (no name or no usable barcode)."""
+    info = to_food_info(product)
+    barcode = str(product.get("code") or "")
+    if not info["name"] or not BARCODE.fullmatch(barcode):
+        return None
+    return {"barcode": barcode, "name": info["name"], "brand": info["brand"]}
 
 
 def to_food_info(product: dict) -> dict:

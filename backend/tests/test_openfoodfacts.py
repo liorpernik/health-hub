@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 import main
 from models import AppUser, FoodItem
-from openfoodfacts import to_food_info, to_food_values
+from openfoodfacts import to_food_info, to_food_values, to_search_result
 
 BARCODE = "7290004131074"
 MILK = {
@@ -194,3 +194,79 @@ def test_invalid_barcode_is_rejected_without_calling_off(client, off, barcode):
 def test_scan_needs_login(anon_client, off):
     # Purpose: like every food endpoint, scanning requires a token.
     assert scan(anon_client).status_code == 401
+
+
+# to_search_result
+
+
+def test_search_result_has_barcode_name_and_brand():
+    # Purpose: a result row is only what the picker shows; the full product is fetched when it's picked.
+    assert to_search_result({**MILK, "code": BARCODE}) == {"barcode": BARCODE, "name": "חלב טרי 3%", "brand": "תנובה"}
+
+
+@pytest.mark.parametrize("code", [None, "", "123", "72900abc31074", "123456789012345"])
+def test_search_result_without_a_usable_barcode_is_dropped(code):
+    # Purpose: picking calls POST /api/foods/barcode/{barcode}, which only accepts 8-14 digits.
+    assert to_search_result({**MILK, "code": code}) is None
+
+
+def test_search_result_without_a_name_is_dropped():
+    # Purpose: a nameless row can't be recognized in the list (and couldn't be saved anyway).
+    assert to_search_result({"code": BARCODE, "product_name": " "}) is None
+
+
+# GET /api/foods/openfoodfacts
+
+
+@pytest.fixture
+def off_search(monkeypatch):
+    # Replaces the network call; .products is what "OpenFoodFacts" returns (or an exception it raises).
+    class FakeSearch:
+        products = [{**MILK, "code": BARCODE}]
+        queries = []
+
+    def fake_search_products(query):
+        FakeSearch.queries.append(query)
+        if isinstance(FakeSearch.products, Exception):
+            raise FakeSearch.products
+        return FakeSearch.products
+
+    monkeypatch.setattr(main, "search_products", fake_search_products)
+    return FakeSearch
+
+
+def search_off(client, query="חלב"):
+    return client.get("/api/foods/openfoodfacts", params={"query": query})
+
+
+def test_off_search_returns_pickable_results_and_saves_nothing(client, db, off_search):
+    # Purpose: unusable rows are left out, and searching never adds foods to the database.
+    off_search.products = [{**MILK, "code": BARCODE}, {**MILK, "code": "123"}, {"code": "7290000000001"}]
+
+    response = search_off(client)
+
+    assert response.status_code == 200
+    assert response.json() == [{"barcode": BARCODE, "name": "חלב טרי 3%", "brand": "תנובה"}]
+    assert db.scalars(select(FoodItem).where(FoodItem.source == "openfoodfacts")).first() is None
+
+
+@pytest.mark.parametrize(
+    "error", [requests.ConnectionError("timeout"), requests.JSONDecodeError("rate limited", "<html>", 0)]
+)
+def test_off_search_failure_is_502(client, off_search, error):
+    # Purpose: OFF down, or rate-limiting us with an HTML page instead of JSON, is "their problem" (502).
+    off_search.products = error
+
+    assert search_off(client).status_code == 502
+
+
+@pytest.mark.parametrize("query", ["", "   "])
+def test_off_search_empty_query_is_rejected_without_calling_off(client, off_search, query):
+    # Purpose: OFF allows few searches a minute; an empty one must not use one up.
+    assert search_off(client, query).status_code == 422
+    assert off_search.queries == []
+
+
+def test_off_search_needs_login(anon_client, off_search):
+    # Purpose: like every food endpoint, it requires a token (and so can't be used by strangers to spend our OFF quota).
+    assert search_off(anon_client).status_code == 401

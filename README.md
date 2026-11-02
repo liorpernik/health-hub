@@ -12,6 +12,9 @@ saved recipes, barcode scanning, and later a workout routine.
 | Docker Compose setup (db, backend, frontend) | done |
 | Database schema + Alembic migrations | done |
 | Foods: search (yours + shared), add, edit, delete, all inside the food picker | done |
+| Shared foods: Tzameret import (~2,800 plain foods and Israeli products) | done |
+| Search: every word matches, results ranked; OpenFoodFacts search by name on a tap | done |
+| Barcode scanning: camera or typed, looked up in OpenFoodFacts; pre-filled form when it has no nutrition facts | done |
 | Recipes: build from foods and other recipes, edit, delete; macros per portion | done |
 | Accounts: register, log in with username or email (JWT, 30 days), log out | done |
 | Today: log foods and recipes to breakfast/lunch/dinner/snack, totals per meal and day | done |
@@ -19,7 +22,9 @@ saved recipes, barcode scanning, and later a workout routine.
 | Settings: targets, height, weight history, units (kg/cm or lb/in), theme, account and password | done |
 | Progress: weight chart, month calendar with protein/carbs/fat rings per day | done |
 | Tests run by GitHub Actions on every push | done |
-| Barcode scanning (OpenFoodFacts) | planned |
+| Portions: log in spoons, cups and units (`food_portion`) | planned |
+| HTTPS for the dev server, so the camera works on a phone | planned |
+| Workout routine | later |
 
 ## Run with Docker (recommended)
 
@@ -69,7 +74,9 @@ In `/docs`, click **Authorize** and log in to try them.
 | DELETE | `/api/log/{id}` | – | 204 |
 | POST | `/api/foods` | `FoodItemCreate` | `FoodItemOut`, 201 |
 | GET | `/api/foods` | – | `list[FoodItemOut]`: your own foods, by name |
-| GET | `/api/foods/search?query=` | – | `list[FoodItemOut]`: yours + shared whose name contains `query`, at most 20 |
+| GET | `/api/foods/search?query=` | – | `list[FoodItemOut]`: yours + shared whose name contains every word of `query`; yours first, then names starting with the first word, then shorter names; at most 20 |
+| POST | `/api/foods/barcode/{barcode}` | – | `FoodItemOut`: yours, else the shared one, else fetched from OpenFoodFacts and saved as shared; 404 unknown, 422 no nutrition facts (`detail.draft` has name, brand, serving), 502 OpenFoodFacts down |
+| GET | `/api/foods/openfoodfacts?query=` | – | `list[OpenFoodFactsProduct]` (barcode, name, brand): OpenFoodFacts products sold in Israel, at most 20; nothing saved; 502 when it's down or rate-limiting |
 | PATCH | `/api/foods/{id}` | `FoodItemUpdate` (only changed fields) | `FoodItemOut`; 404 if missing or not yours |
 | DELETE | `/api/foods/{id}` | – | 204; 409 if a recipe or a logged day uses it |
 | GET | `/api/recipes` | – | `list[RecipeOut]`: your recipes, not deleted |
@@ -107,6 +114,20 @@ Autogenerate does not detect changes to CHECK constraints; write those
 migrations by hand.
 
 Open a SQL prompt: `docker compose exec db psql -U healthhub -d healthhub`
+
+## Shared foods
+
+Tzameret (the Ministry of Health food database) is imported with a script; run
+it once on a new database, and again to pick up updates. It finds foods by
+their Tzameret code, so a second run updates them in place:
+
+```powershell
+docker compose exec backend python import_tzameret.py
+```
+
+It skips homemade dishes, survey categories, duplicates weighed with skin or
+pits, and infant/medical formulas (see `is_wanted`). OpenFoodFacts products are
+not imported: each is saved the first time someone scans or picks it.
 
 ## Tests
 
