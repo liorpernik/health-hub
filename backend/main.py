@@ -1,14 +1,17 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+import requests
+from fastapi import Depends, FastAPI, HTTPException, Path, Query
+from fastapi.encoders import jsonable_encoder
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
-from auth import create_access_token, get_current_user_id, hash_password, verify_password
 
+from auth import create_access_token, get_current_user_id, hash_password, verify_password
 from db import get_db
 from models import AppUser, FoodItem, FoodSource, LogEntry, Recipe, RecipeComponent, WeightEntry
+from openfoodfacts import get_product, to_food_info, to_food_values
 from schemas import (
     DayLog,
     DaySummary,
@@ -31,6 +34,7 @@ from schemas import (
     WeightEntryOut,
     check_quantity,
 )
+
 
 app = FastAPI()
 
@@ -123,6 +127,41 @@ def delete_food_item(food_id: int, db: SessionDep, user_id: CurrentUserId):
     db.commit()
 
 
+@app.post("/api/foods/barcode/{barcode}", response_model=FoodItemOut)
+def create_food_from_barcode(barcode: Annotated[str, Path(pattern=r"^\d{8,14}$")], db: SessionDep, user_id: CurrentUserId):
+    """The food with this barcode: yours first, then a shared one, else fetched from OpenFoodFacts and saved as shared."""
+    food = db.scalar(select(FoodItem).where(FoodItem.barcode == barcode, FoodItem.user_id == user_id))
+    if food is None:
+        food = db.scalar(select(FoodItem).where(FoodItem.barcode == barcode, FoodItem.user_id.is_(None)))
+    if food is not None:
+        return food
+
+    try:
+        product = get_product(barcode)
+    except requests.RequestException:
+        raise HTTPException(status_code=502, detail="OpenFoodFacts is unavailable, try again later")
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found in OpenFoodFacts")
+
+    food_values = to_food_values(product)
+    if food_values is None:
+        # OFF knows the product but not its macros: send what it does know, so the app can
+        # open the "Add a food" form already filled in. jsonable_encoder turns Decimal into a number.
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "OpenFoodFacts has no nutrition facts for this product",
+                "draft": jsonable_encoder(to_food_info(product)),
+            },
+        )
+
+    db_food_item = FoodItem(**food_values, source=FoodSource.OPENFOODFACTS, barcode=barcode, user_id=None)
+    db.add(db_food_item)
+    db.commit()
+    db.refresh(db_food_item)
+    return db_food_item
+
+
 # ---------- Recipes ----------
 
 
@@ -185,9 +224,7 @@ def check_components(
     # Rule B: a recipe that is already inside another recipe can't get recipes of its own.
     adds_recipes = any(component.component_recipe_id is not None for component in components)
     if recipe is not None and adds_recipes:
-        is_used_as_component = db.scalar(
-            select(exists().where(RecipeComponent.component_recipe_id == recipe.id))
-        )
+        is_used_as_component = db.scalar(select(exists().where(RecipeComponent.component_recipe_id == recipe.id)))
         if is_used_as_component:
             raise HTTPException(
                 status_code=422,
@@ -197,11 +234,7 @@ def check_components(
 
 @app.get("/api/recipes", response_model=list[RecipeOut])
 def list_recipes(db: SessionDep, user_id: CurrentUserId):
-    stmt = (
-        select(Recipe)
-        .where(Recipe.user_id == user_id, Recipe.archived_at.is_(None))
-        .order_by(Recipe.name.asc())
-    )
+    stmt = select(Recipe).where(Recipe.user_id == user_id, Recipe.archived_at.is_(None)).order_by(Recipe.name.asc())
     return db.scalars(stmt).all()
 
 
@@ -253,7 +286,9 @@ def delete_recipe(recipe_id: int, db: SessionDep, user_id: CurrentUserId):
     recipe.archived_at = func.now()
     db.commit()
 
+
 # ---------- register and login ----------
+
 
 @app.post("/api/auth/register", response_model=UserOut, status_code=201)
 def register_user(user: UserCreate, db: SessionDep):
@@ -271,6 +306,7 @@ def register_user(user: UserCreate, db: SessionDep):
 
     return new_user
 
+
 @app.post("/api/auth/token", response_model=Token)
 def login_user(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: SessionDep):
     username_ = form.username.lower()
@@ -279,6 +315,7 @@ def login_user(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: Sessio
         raise HTTPException(401, "Incorrect username or password", headers={"WWW-Authenticate": "Bearer"})
 
     return Token(access_token=create_access_token(db_user.id), token_type="bearer")
+
 
 def get_me(db: Session, user_id: int) -> AppUser:
     """The logged-in user; 401 if the token's user no longer exists."""
@@ -354,6 +391,7 @@ def delete_weight(entry_id: int, db: SessionDep, user_id: CurrentUserId):
     db.delete(entry)
     db.commit()
 
+
 # ---------- Log entries ----------
 
 
@@ -363,6 +401,7 @@ def get_own_entry(db: Session, user_id: int, entry_id: int) -> LogEntry:
     if entry is None or entry.user_id != user_id:
         raise HTTPException(status_code=404, detail="Log entry not found")
     return entry
+
 
 @app.post("/api/log", response_model=LogEntryOut, status_code=201)
 def create_log_entry(entry: LogEntryIn, db: SessionDep, user_id: CurrentUserId):
