@@ -14,12 +14,15 @@ import type {
 } from "./types";
 
 // An error with a message that can be shown to the user as is.
+// `detail` is the response's raw detail, for errors that carry more than a message.
 export class ApiError extends Error {
   status: number;
+  detail: unknown;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, detail?: unknown) {
     super(message);
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -82,14 +85,14 @@ async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   });
 
   if (!response.ok) {
-    // Our own errors (404, 409, rule checks) have `detail` as a string;
-    // FastAPI's validation errors (422) have a list of FieldError.
-    const body: { detail?: string | FieldError[] } = await response.json().catch(() => ({}));
-    const message =
-      typeof body.detail === "string"
-        ? body.detail
-        : body.detail?.map((error) => error.msg).join("; ") ?? `Request failed (${response.status})`;
-    throw new ApiError(response.status, message);
+    // Our own errors (404, 409, rule checks) have `detail` as a string, or an object with a
+    // `message` when they carry data too; FastAPI's validation errors (422) have a list of FieldError.
+    const body: { detail?: string | FieldError[] | { message: string } } = await response.json().catch(() => ({}));
+    let message = `Request failed (${response.status})`;
+    if (typeof body.detail === "string") message = body.detail;
+    else if (Array.isArray(body.detail)) message = body.detail.map((error) => error.msg).join("; ");
+    else if (body.detail?.message) message = body.detail.message;
+    throw new ApiError(response.status, message, body.detail);
   }
 
   // 204 No Content (DELETE) has no body to parse.
@@ -160,6 +163,13 @@ export function deleteFood(id: number): Promise<void> {
 // Your foods plus shared ones whose name contains `query` (at most 20).
 export function searchFoods(query: string): Promise<Food[]> {
   return request(`/api/foods/search?${new URLSearchParams({ query })}`);
+}
+
+// The food with this barcode: yours, a shared one, or fetched from OpenFoodFacts and saved.
+// 404: OpenFoodFacts doesn't know it; 502: OpenFoodFacts is down;
+// 422: it has no nutrition facts, and the error's detail.draft has what it does know (a FoodDraft).
+export function lookUpBarcode(barcode: string): Promise<Food> {
+  return request(`/api/foods/barcode/${barcode}`, { method: "POST" });
 }
 
 // ---------- Recipes ----------

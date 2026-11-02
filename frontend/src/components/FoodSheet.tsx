@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { apiFetch, deleteFood } from "../api";
-import type { FieldError, Food } from "../types";
+import type { FieldError, Food, FoodDraft } from "../types";
 
 // The text inside each input. Inputs always hold text, even number inputs,
 // so these become numbers only when sent to the API.
 type FormValues = {
   name: string;
+  brand: string;
   kcal_100g: string;
   protein_100g: string;
   carbs_100g: string;
@@ -15,6 +16,7 @@ type FormValues = {
 
 const EMPTY_FORM_VALUES: FormValues = {
   name: "",
+  brand: "",
   kcal_100g: "",
   protein_100g: "",
   carbs_100g: "",
@@ -35,6 +37,7 @@ const MACRO_FIELDS = [
 // Friendly names for the field part of a 422 message.
 const FIELD_LABELS: Record<string, string> = {
   name: "Name",
+  brand: "Brand",
   kcal_100g: "Calories",
   protein_100g: "Protein",
   carbs_100g: "Carbs",
@@ -52,6 +55,7 @@ function inputToNumber(text: string): number | null {
 function foodToFormValues(food: Food): FormValues {
   return {
     name: food.name,
+    brand: food.brand ?? "",
     kcal_100g: String(food.kcal_100g),
     protein_100g: String(food.protein_100g),
     carbs_100g: String(food.carbs_100g),
@@ -60,10 +64,22 @@ function foodToFormValues(food: Food): FormValues {
   };
 }
 
+// Adding after a barcode scan: start from what OpenFoodFacts knows; the macros stay empty.
+function draftToFormValues(draft: FoodDraft): FormValues {
+  return {
+    ...EMPTY_FORM_VALUES,
+    name: draft.name,
+    brand: draft.brand ?? "",
+    serving_g: draft.serving_g === null ? "" : String(draft.serving_g),
+  };
+}
+
 // All fields, ready to send: used when adding a new food.
+// An empty brand is sent as "" and stored as NULL by the backend.
 function formValuesToJson(values: FormValues): FoodJson {
   return {
     name: values.name,
+    brand: values.brand,
     kcal_100g: inputToNumber(values.kcal_100g),
     protein_100g: inputToNumber(values.protein_100g),
     carbs_100g: inputToNumber(values.carbs_100g),
@@ -86,23 +102,29 @@ function changedValuesToJson(current: FormValues, original: FormValues): Partial
 }
 
 // With `food`: edit that food (PATCH). Without: add a new one (POST).
+// `barcode` (adding only): a scanned barcode OpenFoodFacts couldn't give us; saved with the new food,
+// so the next scan finds it. `draft` (adding only): what OpenFoodFacts did know, to start the form with.
 // `onSaved` gets the food as the API returned it, so a caller can use it right away.
 // `onDeleted` is only needed where deleting makes sense (edit mode).
 type Props = {
   open: boolean;
   food?: Food;
+  barcode?: string;
+  draft?: FoodDraft;
   onClose: () => void;
   onSaved: (food: Food) => void;
   onDeleted?: () => void;
 };
 
-export default function FoodSheet({ open, food, onClose, onSaved, onDeleted }: Props) {
+export default function FoodSheet({ open, food, barcode, draft, onClose, onSaved, onDeleted }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const isEditing = food !== undefined;
-  // What the form started with: the food's values when editing, empty when adding.
+  // What the form started with: the food's values when editing, empty (or the draft) when adding.
   const originalValues = food ? foodToFormValues(food) : EMPTY_FORM_VALUES;
-  const [formValues, setFormValues] = useState<FormValues>(originalValues);
+  const [formValues, setFormValues] = useState<FormValues>(() =>
+    !food && draft ? draftToFormValues(draft) : originalValues,
+  );
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -131,7 +153,7 @@ export default function FoodSheet({ open, food, onClose, onSaved, onDeleted }: P
 
     const requestBody = isEditing
       ? changedValuesToJson(formValues, originalValues)
-      : formValuesToJson(formValues);
+      : { ...formValuesToJson(formValues), barcode: barcode ?? null };
     if (isEditing && Object.keys(requestBody).length === 0) {
       close(); // nothing changed, so there is nothing to save
       return;
@@ -220,6 +242,19 @@ export default function FoodSheet({ open, food, onClose, onSaved, onDeleted }: P
             placeholder="Food name, e.g. Egg, size M"
             required
           />
+          <input
+            aria-label="Brand"
+            value={formValues.brand}
+            onChange={(event) => updateField("brand", event.target.value)}
+            placeholder="Brand (optional)"
+          />
+          {!isEditing && barcode && (
+            <p className="hint">
+              {draft
+                ? "OpenFoodFacts has this product without nutrition facts: copy them from the package."
+                : `Barcode ${barcode}: copy the values from the package.`}
+            </p>
+          )}
 
           <fieldset className="macros">
             <legend>Per 100 g</legend>

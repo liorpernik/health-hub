@@ -15,6 +15,9 @@ export type Food = {
   per_serving: Macros | null; // calculated by the backend; null without serving_g
 };
 
+// What OpenFoodFacts knows about a product without nutrition facts (the 422 from a barcode lookup).
+export type FoodDraft = { name: string; brand: string | null; serving_g: number | null };
+
 // Matches RecipeComponentOut: a food in grams or servings, or another recipe in portions.
 export type RecipeComponent = {
   id: number;

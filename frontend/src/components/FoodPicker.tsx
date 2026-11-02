@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { fetchFoods, searchFoods } from "../api";
+import { ApiError, fetchFoods, lookUpBarcode, searchFoods } from "../api";
 import { formatGrams, formatKcal } from "../format";
-import type { Food } from "../types";
+import type { Food, FoodDraft } from "../types";
+import BarcodeScanner from "./BarcodeScanner";
 import { EditButton } from "./CardParts";
 import FoodSheet from "./FoodSheet";
 
@@ -18,8 +19,22 @@ const START_AMOUNT: Record<Unit, string> = { grams: "100", servings: "1" };
 // so we can tell "still searching" apart from "nothing found".
 type SearchResults = { query: string; foods: Food[] };
 
-// The add/edit food sheet on top of the picker.
-type FoodSheetState = { mode: "closed" } | { mode: "add" } | { mode: "edit"; food: Food };
+// The add/edit food sheet on top of the picker. Adding after a scan carries the barcode,
+// and the draft when OpenFoodFacts knew the product but not its nutrition facts.
+type FoodSheetState =
+  | { mode: "closed" }
+  | { mode: "add"; barcode?: string; draft?: FoodDraft }
+  | { mode: "edit"; food: Food };
+
+// Where a barcode lookup is. "missing": OpenFoodFacts can't give us the food, so you can add it yourself.
+type BarcodeStatus =
+  | { state: "idle" }
+  | { state: "looking"; barcode: string }
+  | { state: "missing"; barcode: string; message: string }
+  | { state: "failed"; message: string };
+
+// A simple barcode drawn inline, like the tab icons.
+const BARCODE_ICON = "M4 6v12M7 6v12M10 6v12M14 6v12M16 6v12M20 6v12";
 
 // Replaces one food in a list by id (after an edit), keeping its place.
 function replaceFood(foods: Food[], saved: Food): Food[] {
@@ -41,6 +56,10 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
   const [unit, setUnit] = useState<Unit>("grams");
   const [amount, setAmount] = useState("");
   const [foodSheet, setFoodSheet] = useState<FoodSheetState>({ mode: "closed" });
+  const [scanning, setScanning] = useState(false);
+  const [barcodeStatus, setBarcodeStatus] = useState<BarcodeStatus>({ state: "idle" });
+  // Counts lookups, so an answer that arrives after closing the picker (or a newer scan) is ignored.
+  const lookupCount = useRef(0);
 
   // Keep the browser's <dialog> in sync with the `open` prop.
   useEffect(() => {
@@ -110,7 +129,34 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
     setResults(null);
     setSearchError(null);
     setSelected(null);
+    setBarcodeStatus({ state: "idle" });
+    lookupCount.current++;
     onClose();
+  }
+
+  function handleBarcode(barcode: string) {
+    setScanning(false);
+    setBarcodeStatus({ state: "looking", barcode });
+    const lookup = ++lookupCount.current;
+    lookUpBarcode(barcode)
+      .then((food) => {
+        if (lookup !== lookupCount.current) return;
+        setBarcodeStatus({ state: "idle" });
+        selectFood(food); // straight to "How much?"
+      })
+      .catch((error: Error) => {
+        if (lookup !== lookupCount.current) return;
+        if (error instanceof ApiError && error.status === 404) {
+          setBarcodeStatus({ state: "missing", barcode, message: `OpenFoodFacts doesn't know barcode ${barcode}.` });
+        } else if (error instanceof ApiError && error.status === 422) {
+          // OpenFoodFacts has the product but not its macros: open the form with what it knows.
+          const draft = (error.detail as { draft?: FoodDraft } | undefined)?.draft;
+          setBarcodeStatus({ state: "idle" });
+          setFoodSheet({ mode: "add", barcode, draft });
+        } else {
+          setBarcodeStatus({ state: "failed", message: error.message });
+        }
+      });
   }
 
   function handleAdd(event: FormEvent<HTMLFormElement>) {
@@ -124,6 +170,7 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
   function handleFoodSaved(saved: Food) {
     const wasAdding = foodSheet.mode === "add";
     setFoodSheet({ mode: "closed" });
+    setBarcodeStatus({ state: "idle" });
     if (wasAdding) {
       setMyFoods((current) => [...current, saved].sort((a, b) => a.name.localeCompare(b.name)));
       selectFood(saved); // go straight to "How much?" for the new food
@@ -146,6 +193,8 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
   // Empty search box: your foods. Otherwise: the search results (yours and shared).
   const foods = trimmedQuery === "" ? myFoods : (results?.foods ?? []);
   const editingFood = foodSheet.mode === "edit" ? foodSheet.food : undefined;
+  const addingBarcode = foodSheet.mode === "add" ? foodSheet.barcode : undefined;
+  const addingDraft = foodSheet.mode === "add" ? foodSheet.draft : undefined;
 
   return (
     <>
@@ -223,19 +272,45 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
             </form>
           ) : (
             <>
-              <input
-                ref={searchInputRef}
-                type="search"
-                aria-label="Search foods"
-                placeholder="Search foods, e.g. egg"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
+              <div className="search-row">
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  aria-label="Search foods"
+                  placeholder="Search foods, e.g. egg"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+                <button type="button" className="scan-button" onClick={() => setScanning(true)} aria-label="Scan a barcode">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={BARCODE_ICON} />
+                  </svg>
+                </button>
+              </div>
 
               {searchError && (
                 <p className="errors" role="alert">
                   {searchError}
                 </p>
+              )}
+
+              {barcodeStatus.state === "looking" && <p className="hint">Looking up {barcodeStatus.barcode}…</p>}
+              {barcodeStatus.state === "failed" && (
+                <p className="errors" role="alert">
+                  {barcodeStatus.message}
+                </p>
+              )}
+              {barcodeStatus.state === "missing" && (
+                <div className="barcode-missing" role="status">
+                  <p className="hint">{barcodeStatus.message}</p>
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => setFoodSheet({ mode: "add", barcode: barcodeStatus.barcode })}
+                  >
+                    + Add it yourself
+                  </button>
+                </div>
               )}
 
               {trimmedQuery === "" && myFoods.length > 0 && <h3 className="list-title">Your foods</h3>}
@@ -281,13 +356,18 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
       {/* Outside the picker's <dialog>, so its clicks don't count as clicks on the picker's backdrop. */}
       <FoodSheet
         // A new key gives a fresh sheet, so the form starts from the right food (or empty).
-        key={editingFood ? `edit-${editingFood.id}` : "add"}
+        key={editingFood ? `edit-${editingFood.id}` : `add-${addingBarcode ?? ""}`}
         open={foodSheet.mode !== "closed"}
         food={editingFood}
+        barcode={addingBarcode}
+        draft={addingDraft}
         onClose={() => setFoodSheet({ mode: "closed" })}
         onSaved={handleFoodSaved}
         onDeleted={handleFoodDeleted}
       />
+
+      {/* Mounted only while scanning: unmounting is what turns the camera off. */}
+      {scanning && <BarcodeScanner onClose={() => setScanning(false)} onDetected={handleBarcode} />}
     </>
   );
 }
