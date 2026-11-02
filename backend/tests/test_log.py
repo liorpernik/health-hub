@@ -361,3 +361,64 @@ def test_serving_size_used_by_log_cant_be_cleared(client, egg_id):
     log(client, food_item_id=egg_id, servings=2)
 
     assert client.patch(f"/api/foods/{egg_id}", json={"serving_g": None}).status_code == 409
+
+
+# ---------- last amount (the picker's suggestion) ----------
+
+
+def last_amount(client, food_id):
+    response = client.get(f"/api/foods/{food_id}/last-amount")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_last_amount_is_null_when_never_logged(client, egg_id):
+    # Purpose: no history is a normal answer (nothing to suggest), not an error.
+    assert last_amount(client, egg_id) is None
+
+
+def test_last_amount_is_from_the_latest_day_not_the_latest_added(client, egg_id):
+    # Purpose: logging yesterday's dinner today must not beat today's breakfast.
+    log(client, day="2026-10-31", food_item_id=egg_id, servings=2)
+    log(client, day="2026-10-30", food_item_id=egg_id, amount_g=80)
+
+    entry = last_amount(client, egg_id)
+    assert (entry["day"], entry["servings"], entry["amount_g"]) == ("2026-10-31", 2, None)
+
+
+def test_last_amount_on_the_same_day_is_the_one_added_last(client, egg_id):
+    # Purpose: the id tie-break; two eggs at breakfast, then 3 at dinner -> suggest 3.
+    log(client, food_item_id=egg_id, servings=2)
+    log(client, slot="dinner", food_item_id=egg_id, servings=3)
+
+    assert last_amount(client, egg_id)["servings"] == 3
+
+
+def test_last_amount_ignores_other_users_and_other_foods(client, db, other_user, egg_id, rice_id):
+    # Purpose: only your own log of this food counts; someone else's amounts never leak.
+    db.add(LogEntry(user_id=other_user.id, day=date(2026, 11, 1), slot="lunch", food_item_id=egg_id, amount_g=300))
+    db.flush()
+    log(client, food_item_id=rice_id, amount_g=150)
+
+    assert last_amount(client, egg_id) is None
+
+
+def test_last_amount_works_for_shared_foods(client, db):
+    # Purpose: shared foods are logged too, so they get a suggestion like your own.
+    shared = FoodItem(name="oats", source="usda", kcal_100g=389, protein_100g=17, carbs_100g=66, fat_100g=7)
+    db.add(shared)
+    db.flush()
+    log(client, food_item_id=shared.id, amount_g=40)
+
+    assert last_amount(client, shared.id)["amount_g"] == 40
+
+
+def test_last_amount_of_unknown_food_is_null(client):
+    # Purpose: your choice: no 404, an unknown or foreign food just has nothing to suggest.
+    assert last_amount(client, 999999) is None
+
+
+def test_last_amount_needs_login(anon_client):
+    # Purpose: like every log endpoint, it requires a token. (No egg_id fixture: it uses the
+    # logged-in client, whose login would then apply to anon_client too.)
+    assert anon_client.get("/api/foods/1/last-amount").status_code == 401

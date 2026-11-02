@@ -156,6 +156,11 @@ export function fetchFoods(): Promise<Food[]> {
   return request("/api/foods");
 }
 
+// Your newest log entry of this food, to suggest the same amount again; null if you never logged it.
+export function fetchLastAmount(foodId: number): Promise<LogEntry | null> {
+  return request(`/api/foods/${foodId}/last-amount`);
+}
+
 // 409 when a recipe or a logged day uses the food; the message says so.
 export function deleteFood(id: number): Promise<void> {
   return request(`/api/foods/${id}`, { method: "DELETE" });

@@ -22,11 +22,11 @@ from schemas import (
     LogEntryOut,
     LogEntryUpdate,
     OpenFoodFactsProduct,
+    PasswordChange,
+    ProfileUpdate,
     RecipeComponentIn,
     RecipeCreate,
     RecipeOut,
-    PasswordChange,
-    ProfileUpdate,
     RecipeUpdate,
     Token,
     UserCreate,
@@ -35,7 +35,6 @@ from schemas import (
     WeightEntryOut,
     check_quantity,
 )
-
 
 app = FastAPI()
 
@@ -183,6 +182,11 @@ def create_food_from_barcode(barcode: Annotated[str, Path(pattern=r"^\d{8,14}$")
     db.refresh(db_food_item)
     return db_food_item
 
+@app.get("/api/foods/{id}/last-amount", response_model=LogEntryOut | None)
+def get_last_amount(id: int, db: SessionDep, user_id: CurrentUserId):
+    """Get the last amount of a food item."""
+    food = db.scalar(select(LogEntry).where(LogEntry.food_item_id == id, LogEntry.user_id == user_id).order_by(LogEntry.day.desc(), LogEntry.id.desc()).limit(1))
+    return food 
 
 # ---------- Recipes ----------
 

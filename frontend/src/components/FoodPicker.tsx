@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ApiError, fetchFoods, lookUpBarcode, searchFoods, searchOpenFoodFacts } from "../api";
+import { ApiError, fetchFoods, fetchLastAmount, lookUpBarcode, searchFoods, searchOpenFoodFacts } from "../api";
 import { formatGrams, formatKcal } from "../format";
 import type { Food, FoodDraft, OpenFoodFactsProduct } from "../types";
 import BarcodeScanner from "./BarcodeScanner";
@@ -66,6 +66,8 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
   const [scanning, setScanning] = useState(false);
   const [barcodeStatus, setBarcodeStatus] = useState<BarcodeStatus>({ state: "idle" });
   const [offSearch, setOffSearch] = useState<OffSearch>({ state: "idle" });
+  // Counts suggestions, so a late "last amount" never overwrites what you typed or another food's amount.
+  const suggestionCount = useRef(0);
   // Counts lookups, so an answer that arrives after closing the picker (or a newer scan) is ignored.
   const lookupCount = useRef(0);
 
@@ -125,9 +127,32 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
     setSelected(food);
     setUnit(startUnit);
     setAmount(START_AMOUNT[startUnit]);
+
+    // Then, if you logged this food before, switch to that amount. The defaults show meanwhile,
+    // and no history (null) or a failed request just keeps them.
+    const suggestion = ++suggestionCount.current;
+    fetchLastAmount(food.id)
+      .then((last) => {
+        if (suggestion !== suggestionCount.current || !last) return;
+        // Servings only if the food still has a serving size; otherwise grams, if that's how it was logged.
+        if (last.servings !== null && food.serving_g !== null) {
+          setUnit("servings");
+          setAmount(String(last.servings));
+        } else if (last.amount_g !== null) {
+          setUnit("grams");
+          setAmount(String(last.amount_g));
+        }
+      })
+      .catch(() => {}); // only a suggestion: logging works without it
+  }
+
+  // You chose the amount yourself, so a suggestion still on its way must not replace it.
+  function ignoreSuggestion() {
+    suggestionCount.current++;
   }
 
   function changeUnit(newUnit: Unit) {
+    ignoreSuggestion();
     setUnit(newUnit);
     setAmount(START_AMOUNT[newUnit]); // "100" servings or "1" gram would be wrong
   }
@@ -140,6 +165,7 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
     setBarcodeStatus({ state: "idle" });
     setOffSearch({ state: "idle" });
     lookupCount.current++;
+    ignoreSuggestion();
     onClose();
   }
 
@@ -280,7 +306,10 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
                     min="0.01"
                     max={MAX_AMOUNT[unit]}
                     value={amount}
-                    onChange={(event) => setAmount(event.target.value)}
+                    onChange={(event) => {
+                      ignoreSuggestion();
+                      setAmount(event.target.value);
+                    }}
                     required
                     autoFocus
                   />
