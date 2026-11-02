@@ -35,7 +35,7 @@ CREATE TABLE food_item (
   serving_g     NUMERIC(10, 2) CHECK (serving_g > 0),
   user_id       INTEGER REFERENCES app_user(id) ON DELETE CASCADE,
   CHECK ((source = 'manual') = (user_id IS NOT NULL)),
-  UNIQUE (source, source_id)  -- the food's id in its source
+  UNIQUE (source, source_id)  -- the food's id in its source(tzameret)
 );
 
 -- A user's saved recipe: foods and other recipes combined. The day's
@@ -89,5 +89,4 @@ CREATE INDEX recipe_user_id_idx ON recipe(user_id);
 CREATE INDEX recipe_component_recipe_id_idx ON recipe_component(recipe_id);
 CREATE INDEX recipe_component_component_recipe_id_idx ON recipe_component(component_recipe_id);
 CREATE INDEX log_entry_user_day_idx ON log_entry(user_id, day);
-CREATE UNIQUE INDEX food_item_barcode_unique_idx ON food_item(barcode)
-  WHERE barcode IS NOT NULL AND barcode <> '';
+CREATE UNIQUE INDEX food_item_barcode_unique_idx ON food_item(barcode) WHERE user_id IS NULL AND barcode IS NOT NULL AND barcode <> '';

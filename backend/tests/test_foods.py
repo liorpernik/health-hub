@@ -237,3 +237,33 @@ def test_manual_foods_without_source_id_dont_collide(client):
     # so the unique pair doesn't stop you adding a second food.
     assert client.post("/api/foods", json=EGG).status_code == 201
     assert client.post("/api/foods", json={**EGG, "name": "egg 2"}).status_code == 201
+
+
+MACROS = {k: v for k, v in EGG.items() if k != "name"}
+
+
+def test_same_barcode_on_two_shared_foods_is_rejected(db):
+    # Purpose: one shared copy per product, so a barcode scan finds exactly one food.
+    db.add(FoodItem(name="milk", source="openfoodfacts", barcode="7290004131074", **MACROS))
+    db.flush()
+
+    with pytest.raises(IntegrityError), db.begin_nested():
+        db.add(FoodItem(name="milk again", source="openfoodfacts", barcode="7290004131074", **MACROS))
+        db.flush()
+
+
+def test_private_food_doesnt_block_shared_food_with_same_barcode(client, db):
+    # Purpose: the unique barcode only covers shared foods. A user's manual food with a
+    # barcode must not stop the OpenFoodFacts copy from being saved for everyone.
+    assert client.post("/api/foods", json={**EGG, "barcode": "7290004131074"}).status_code == 201
+
+    db.add(FoodItem(name="milk", source="openfoodfacts", barcode="7290004131074", **MACROS))
+    db.flush()
+
+
+def test_two_users_can_use_the_same_barcode_privately(client, db, other_users_food):
+    # Purpose: private foods are invisible to other users, so they can't collide either.
+    other_users_food.barcode = "7290004131074"
+    db.flush()
+
+    assert client.post("/api/foods", json={**EGG, "barcode": "7290004131074"}).status_code == 201

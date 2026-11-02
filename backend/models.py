@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
+from enum import StrEnum
 
 from sqlalchemy import (
     CheckConstraint,
@@ -16,13 +17,14 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from db import Base
-from enum import StrEnum
+
 
 class FoodSource(StrEnum):
     MANUAL = "manual"
     OPENFOODFACTS = "openfoodfacts"
     USDA = "usda"
     TZAMERET = "tzameret"
+
 
 class FoodItem(Base):
     __tablename__ = "food_item"
@@ -45,7 +47,7 @@ class FoodItem(Base):
             "food_item_barcode_unique_idx",
             "barcode",
             unique=True,
-            postgresql_where=text("barcode IS NOT NULL AND barcode <> ''"),
+            postgresql_where=text("user_id IS NULL AND barcode IS NOT NULL AND barcode <> ''"),
         ),
         UniqueConstraint("source", "source_id", name="food_item_source_source_id_key"),
     )
@@ -118,8 +120,8 @@ class Recipe(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     components: Mapped[list["RecipeComponent"]] = relationship(
-    foreign_keys="RecipeComponent.recipe_id", cascade="all, delete-orphan"
-)
+        foreign_keys="RecipeComponent.recipe_id", cascade="all, delete-orphan"
+    )
 
 
 class RecipeComponent(Base):
@@ -131,7 +133,10 @@ class RecipeComponent(Base):
             "(component_recipe_id IS NOT NULL AND food_item_id IS NULL AND servings IS NOT NULL AND servings > 0 AND amount_g IS NULL)",
             name="recipe_component_valid_quantity",
         ),
-        CheckConstraint("component_recipe_id <> recipe_id", name="recipe_component_no_self_reference"),
+        CheckConstraint(
+            "component_recipe_id <> recipe_id",
+            name="recipe_component_no_self_reference",
+        ),
         Index("recipe_component_recipe_id_idx", "recipe_id"),
         Index("recipe_component_component_recipe_id_idx", "component_recipe_id"),
     )
@@ -140,13 +145,13 @@ class RecipeComponent(Base):
     recipe_id: Mapped[int] = mapped_column(ForeignKey("recipe.id", ondelete="CASCADE"))
     food_item_id: Mapped[int | None] = mapped_column(ForeignKey("food_item.id"))
     food_item: Mapped["FoodItem | None"] = relationship()
-   
+
     component_recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipe.id"))
     component_recipe: Mapped["Recipe | None"] = relationship(foreign_keys=[component_recipe_id])
-        
+
     amount_g: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     servings: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
-    
+
 
 class LogEntry(Base):
     __tablename__ = "log_entry"
