@@ -1,14 +1,23 @@
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import select
 
-from import_tzameret import import_foods, pick_serving_g, to_food_values
+from import_tzameret import import_foods, is_wanted, pick_serving_g, to_food_values
 from models import FoodItem
 
 
-def tzameret_food(code=1561, name="ביצה שלמה", kcal=143, protein=12.6, carbs=0.7, fat=9.5):
+def tzameret_food(code=1561, name="ביצה שלמה", kcal=143, protein=12.6, carbs=0.7, fat=9.5, makor=1):
     # A row shaped like the API's foods table: numbers as numbers, None when missing.
-    return {"Code": code, "shmmitzrach": name, "food_energy": kcal, "protein": protein, "carbohydrates": carbs, "total_fat": fat}
+    return {
+        "Code": code,
+        "shmmitzrach": name,
+        "makor": makor,
+        "food_energy": kcal,
+        "protein": protein,
+        "carbohydrates": carbs,
+        "total_fat": fat,
+    }
 
 
 def portion(code, unit, grams):
@@ -39,6 +48,27 @@ def test_serving_without_any_matching_unit_is_none():
 def test_serving_is_rounded_to_two_decimals():
     # Purpose: Tzameret has weights like "0.2000000029802322"; the column keeps 2 decimals.
     assert pick_serving_g({"100": "0.2000000029802322"}) == Decimal("0.20")
+
+
+# is_wanted
+
+
+@pytest.mark.parametrize("makor", [1, 2, 3, 5, 7])
+def test_basic_foods_and_products_are_wanted(makor):
+    # Purpose: the sources with real foods and products are imported.
+    assert is_wanted(tzameret_food(makor=makor))
+
+
+@pytest.mark.parametrize("makor", [4, 6, None])
+def test_homemade_duplicates_and_survey_groups_are_not_wanted(makor):
+    # Purpose: 4 homemade dishes, 6 foods weighed with skin/pit, None "FFQ-" survey groups.
+    assert not is_wanted(tzameret_food(makor=makor))
+
+
+@pytest.mark.parametrize("name", ['תמ"ל, סימילאק, אבקה', ' תמ"י, תחליף לארוחה, נוזלי'])
+def test_infant_and_medical_formulas_are_not_wanted(name):
+    # Purpose: formulas come from a wanted source (2), so they're caught by name, even with a leading space.
+    assert not is_wanted(tzameret_food(name=name, makor=2))
 
 
 # to_food_values
@@ -96,10 +126,10 @@ def test_import_adds_shared_foods_with_their_serving(db):
 
 
 def test_import_counts_skipped_foods(db):
-    # Purpose: skipped rows are counted (so the printout is honest) and not saved.
-    foods = [tzameret_food(1561), tzameret_food(1562, carbs=None)]
+    # Purpose: skipped rows (unusable or not wanted) are counted, so the printout is honest, and not saved.
+    foods = [tzameret_food(1561), tzameret_food(1562, carbs=None), tzameret_food(1563, makor=4)]
 
-    assert import_foods(db, foods, []) == (1, 0, 1)
+    assert import_foods(db, foods, []) == (1, 0, 2)
     assert [food.source_id for food in tzameret_rows(db)] == ["1561"]
 
 

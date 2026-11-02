@@ -17,6 +17,13 @@ SERVING_UNITS = ("100", "103", "800", "802", "502")
 # Tzameret's per-100 g columns we need; a food missing any of them is skipped.
 MACRO_FIELDS = ("food_energy", "protein", "carbohydrates", "total_fat")
 
+# Values of "makor" (where Tzameret got the food) worth importing:
+# 1 basic foods, 2 and 3 Israeli products, 5 odds and ends (water, MSG), 7 Israeli farmed fish.
+# Left out: 4 homemade dishes, 6 duplicates weighed with skin/pit/shell, None "FFQ-" survey groups.
+WANTED_MAKOR = (1, 2, 3, 5, 7)
+# Infant formulas (תמ"ל) and medical foods (תמ"י), named with these prefixes.
+FORMULA_PREFIXES = ('תמ"ל', 'תמ"י')
+
 
 def to_decimal(value) -> Decimal:
     # str() first: Decimal(12.6) keeps the float's binary error, Decimal("12.6") is exact.
@@ -31,6 +38,12 @@ def pick_serving_g(portions: dict[str, str]) -> Decimal | None:
             if g > 0:
                 return g
     return None
+
+
+def is_wanted(food: dict) -> bool:
+    """Whether a Tzameret row is a food you'd buy and log: not a homemade dish, duplicate or formula."""
+    name = (food["shmmitzrach"] or "").strip()
+    return food["makor"] in WANTED_MAKOR and not name.startswith(FORMULA_PREFIXES)
 
 
 def to_food_values(food: dict, portions: dict[str, str]) -> dict | None:
@@ -60,7 +73,7 @@ def import_foods(
         portions_by_food.setdefault(row["mmitzrach"], {})[row["mida"]] = row["mishkal"]
 
     for food in foods:
-        values = to_food_values(food, portions_by_food.get(str(food["Code"]), {}))
+        values = is_wanted(food) and to_food_values(food, portions_by_food.get(str(food["Code"]), {}))
         if not values:
             skipped += 1
             continue
