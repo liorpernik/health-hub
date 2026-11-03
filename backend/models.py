@@ -234,6 +234,8 @@ class Exercise(Base):
     equipment: Mapped[str | None] = mapped_column(Text)
     instructions: Mapped[str | None] = mapped_column(Text)
     mechanic: Mapped[str | None] = mapped_column(Text)
+    # Paths in free-exercise-db's exercises/ folder: the start and end position photos.
+    images: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
 
 
 class WorkoutExercise(Base):

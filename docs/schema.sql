@@ -98,6 +98,7 @@ CREATE TABLE exercise (
   mechanic          TEXT  CHECK (mechanic IN ('compound', 'isolation')),
   equipment         TEXT,
   instructions      TEXT,
+  images            TEXT[] NOT NULL DEFAULT '{}',  -- paths in free-exercise-db: start and end position
   CHECK (NOT (muscle = ANY (secondary_muscles)) AND secondary_muscles <@ ARRAY[
     'abdominals', 'abductors', 'adductors', 'biceps', 'calves', 'chest',
     'forearms', 'glutes', 'hamstrings', 'lats', 'lower back', 'middle back',
