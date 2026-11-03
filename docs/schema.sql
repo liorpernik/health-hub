@@ -38,7 +38,7 @@ CREATE TABLE food_item (
   UNIQUE (source, source_id)  -- the food's id in its source(tzameret)
 );
 
--- A user's saved recipe: foods and other recipes combined. The day's
+-- A user's saved recipe: foods and other recipes combined. Archived, never deleted.
 CREATE TABLE recipe (
   id          SERIAL PRIMARY KEY,
   user_id     INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
@@ -85,6 +85,50 @@ CREATE TABLE log_entry (
   )
 );
 
+-- The shared exercise library, imported from free-exercise-db.
+CREATE TABLE exercise (
+  id                SERIAL PRIMARY KEY,
+  source_id         TEXT NOT NULL UNIQUE,  -- its id in free-exercise-db; re-imports update by it
+  name              TEXT NOT NULL CHECK (btrim(name) <> ''),
+  muscle            TEXT NOT NULL CHECK (muscle IN (
+                      'abdominals', 'abductors', 'adductors', 'biceps', 'calves', 'chest',
+                      'forearms', 'glutes', 'hamstrings', 'lats', 'lower back', 'middle back',
+                      'neck', 'quadriceps', 'shoulders', 'traps', 'triceps')),
+  secondary_muscles TEXT[] NOT NULL DEFAULT '{}',
+  mechanic          TEXT  CHECK (mechanic IN ('compound', 'isolation')),
+  equipment         TEXT,
+  instructions      TEXT,
+  CHECK (NOT (muscle = ANY (secondary_muscles)) AND secondary_muscles <@ ARRAY[
+    'abdominals', 'abductors', 'adductors', 'biceps', 'calves', 'chest',
+    'forearms', 'glutes', 'hamstrings', 'lats', 'lower back', 'middle back',
+    'neck', 'quadriceps', 'shoulders', 'traps', 'triceps'])
+);
+
+-- One training day of a user's routine ("Full body", or "A" and "B"). Archived, never deleted.
+CREATE TABLE workout (
+  id          SERIAL PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL CHECK (btrim(name) <> ''),
+  position    INTEGER NOT NULL CHECK (position > 0),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  archived_at TIMESTAMPTZ
+);
+
+-- One exercise in a workout: sets × a rep range (3 × 8–12; a fixed 3 × 10 has min = max).
+CREATE TABLE workout_exercise (
+  id          SERIAL PRIMARY KEY,
+  workout_id  INTEGER NOT NULL REFERENCES workout(id) ON DELETE CASCADE,
+  exercise_id INTEGER NOT NULL REFERENCES exercise(id) ON DELETE RESTRICT,
+  position    INTEGER NOT NULL CHECK (position > 0),
+  sets        INTEGER NOT NULL CHECK (sets > 0),
+  min_reps    INTEGER NOT NULL CHECK (min_reps > 0),
+  max_reps    INTEGER NOT NULL,
+  CHECK (max_reps >= min_reps)
+);
+
+CREATE INDEX workout_user_id_idx ON workout(user_id);
+CREATE INDEX workout_exercise_workout_id_idx ON workout_exercise(workout_id);
+CREATE INDEX workout_exercise_exercise_id_idx ON workout_exercise(exercise_id);
 CREATE INDEX recipe_user_id_idx ON recipe(user_id);
 CREATE INDEX recipe_component_recipe_id_idx ON recipe_component(recipe_id);
 CREATE INDEX recipe_component_component_recipe_id_idx ON recipe_component(component_recipe_id);

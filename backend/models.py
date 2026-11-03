@@ -3,6 +3,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from sqlalchemy import (
+    ARRAY,
     CheckConstraint,
     Date,
     DateTime,
@@ -180,3 +181,77 @@ class LogEntry(Base):
     amount_g: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     servings: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# -------- workout-related models --------
+class Workout(Base):
+    __tablename__ = "workout"
+    __table_args__ = (
+        CheckConstraint("btrim(name) != ''", name="workout_name_non_empty"),
+        Index("workout_user_id_idx", "user_id"),
+        CheckConstraint("position > 0", name="workout_position_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(Text)
+    position: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    exercises: Mapped[list["WorkoutExercise"]] = relationship(
+        cascade="all, delete-orphan", order_by="WorkoutExercise.position"
+    )
+
+
+class Exercise(Base):
+    __tablename__ = "exercise"
+    __table_args__ = (
+        CheckConstraint("btrim(name) != ''", name="exercise_name_non_empty"),
+        CheckConstraint(
+            "muscle IN ('abdominals', 'abductors', 'adductors', 'biceps', 'calves', 'chest', "
+            "'forearms', 'glutes', 'hamstrings', 'lats', 'lower back', 'middle back', "
+            "'neck', 'quadriceps', 'shoulders', 'traps', 'triceps')",
+            name="exercise_muscle_valid",
+        ),
+        CheckConstraint(
+            "NOT (muscle = ANY (secondary_muscles)) AND secondary_muscles <@ ARRAY["
+            "'abdominals', 'abductors', 'adductors', 'biceps', 'calves', 'chest', "
+            "'forearms', 'glutes', 'hamstrings', 'lats', 'lower back', 'middle back', "
+            "'neck', 'quadriceps', 'shoulders', 'traps', 'triceps']",
+            name="exercise_secondary_muscles_valid",
+        ),
+        CheckConstraint(
+            "mechanic IN ('compound', 'isolation')",
+            name="exercise_mechanic_valid",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[str] = mapped_column(Text, unique=True)
+    name: Mapped[str] = mapped_column(Text)
+    muscle: Mapped[str] = mapped_column(Text)
+    secondary_muscles: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    equipment: Mapped[str | None] = mapped_column(Text)
+    instructions: Mapped[str | None] = mapped_column(Text)
+    mechanic: Mapped[str | None] = mapped_column(Text)
+
+
+class WorkoutExercise(Base):
+    __tablename__ = "workout_exercise"
+    __table_args__ = (
+        CheckConstraint("sets > 0", name="workout_exercise_sets_positive"),
+        CheckConstraint("min_reps > 0", name="workout_exercise_min_reps_positive"),
+        CheckConstraint("max_reps >= min_reps", name="workout_exercise_max_reps_valid"),
+        Index("workout_exercise_workout_id_idx", "workout_id"),
+        CheckConstraint("position > 0", name="workout_exercise_position_positive"),
+        Index("workout_exercise_exercise_id_idx", "exercise_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workout_id: Mapped[int] = mapped_column(ForeignKey("workout.id", ondelete="CASCADE"))
+    exercise_id: Mapped[int] = mapped_column(ForeignKey("exercise.id", ondelete="RESTRICT"))
+    exercise: Mapped["Exercise"] = relationship()
+    sets: Mapped[int]
+    min_reps: Mapped[int]
+    max_reps: Mapped[int]
+    position: Mapped[int]
