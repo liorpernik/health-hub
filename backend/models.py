@@ -224,6 +224,11 @@ class Exercise(Base):
             "mechanic IN ('compound', 'isolation')",
             name="exercise_mechanic_valid",
         ),
+        CheckConstraint(
+            "category IN ('strength', 'powerlifting', 'olympic weightlifting', 'strongman', "
+            "'plyometrics', 'stretching', 'cardio')",
+            name="exercise_category_valid",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -236,6 +241,8 @@ class Exercise(Base):
     mechanic: Mapped[str | None] = mapped_column(Text)
     # Paths in free-exercise-db's exercises/ folder: the start and end position photos.
     images: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    # Replacements stay in the exercise's category, so a stretch never replaces a bench press.
+    category: Mapped[str] = mapped_column(Text)
 
 
 class WorkoutExercise(Base):

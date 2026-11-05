@@ -99,6 +99,9 @@ CREATE TABLE exercise (
   equipment         TEXT,
   instructions      TEXT,
   images            TEXT[] NOT NULL DEFAULT '{}',  -- paths in free-exercise-db: start and end position
+  category          TEXT NOT NULL CHECK (category IN (
+                      'strength', 'powerlifting', 'olympic weightlifting', 'strongman',
+                      'plyometrics', 'stretching', 'cardio')),  -- replacements stay in one category
   CHECK (NOT (muscle = ANY (secondary_muscles)) AND secondary_muscles <@ ARRAY[
     'abdominals', 'abductors', 'adductors', 'biceps', 'calves', 'chest',
     'forearms', 'glutes', 'hamstrings', 'lats', 'lower back', 'middle back',
