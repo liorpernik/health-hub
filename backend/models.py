@@ -1,9 +1,9 @@
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
+from sqlalchemy.dialects.postgresql import ARRAY
 
 from sqlalchemy import (
-    ARRAY,
     CheckConstraint,
     Date,
     DateTime,
@@ -189,13 +189,19 @@ class Workout(Base):
     __table_args__ = (
         CheckConstraint("btrim(name) != ''", name="workout_name_non_empty"),
         Index("workout_user_id_idx", "user_id"),
-        CheckConstraint("position > 0", name="workout_position_positive"),
+        # One name per user among workouts in use; archived ones don't count, so a name can be reused.
+        Index(
+            "workout_user_name_unique_idx",
+            "user_id",
+            "name",
+            unique=True,
+            postgresql_where=text("archived_at IS NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(Text)
-    position: Mapped[int]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     exercises: Mapped[list["WorkoutExercise"]] = relationship(
@@ -243,6 +249,8 @@ class Exercise(Base):
     images: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
     # Replacements stay in the exercise's category, so a stretch never replaces a bench press.
     category: Mapped[str] = mapped_column(Text)
+
+    
 
 
 class WorkoutExercise(Base):

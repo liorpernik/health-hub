@@ -85,12 +85,19 @@ def library_rows(db):
 
 def test_import_adds_exercises(db):
     # Purpose: the whole path; rows become exercises that the database accepts (CHECKs included).
-    exercises = [library_exercise(), library_exercise(id="Barbell_Curl", name="Barbell Curl", primary=("biceps",), secondary=("forearms",))]
+    exercises = [
+        library_exercise(),
+        library_exercise(id="Barbell_Curl", name="Barbell Curl", primary=("biceps",), secondary=("forearms",)),
+    ]
 
     assert import_exercises(db, exercises) == (2, 0, 0)
 
     bench, curl = library_rows(db)
-    assert (bench.name, bench.muscle, bench.secondary_muscles) == ("Barbell Bench Press - Medium Grip", "chest", ["shoulders", "triceps"])
+    assert (bench.name, bench.muscle, bench.secondary_muscles) == (
+        "Barbell Bench Press - Medium Grip",
+        "chest",
+        ["shoulders", "triceps"],
+    )
     assert (curl.source_id, curl.muscle) == ("Barbell_Curl", "biceps")
 
 

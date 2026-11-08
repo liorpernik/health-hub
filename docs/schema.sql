@@ -95,7 +95,7 @@ CREATE TABLE exercise (
                       'forearms', 'glutes', 'hamstrings', 'lats', 'lower back', 'middle back',
                       'neck', 'quadriceps', 'shoulders', 'traps', 'triceps')),
   secondary_muscles TEXT[] NOT NULL DEFAULT '{}',
-  mechanic          TEXT  CHECK (mechanic IN ('compound', 'isolation')),
+  mechanic          TEXT CHECK (mechanic IN ('compound', 'isolation')),
   equipment         TEXT,
   instructions      TEXT,
   images            TEXT[] NOT NULL DEFAULT '{}',  -- paths in free-exercise-db: start and end position
@@ -113,7 +113,6 @@ CREATE TABLE workout (
   id          SERIAL PRIMARY KEY,
   user_id     INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   name        TEXT NOT NULL CHECK (btrim(name) <> ''),
-  position    INTEGER NOT NULL CHECK (position > 0),
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   archived_at TIMESTAMPTZ
 );
@@ -138,3 +137,5 @@ CREATE INDEX recipe_component_recipe_id_idx ON recipe_component(recipe_id);
 CREATE INDEX recipe_component_component_recipe_id_idx ON recipe_component(component_recipe_id);
 CREATE INDEX log_entry_user_day_idx ON log_entry(user_id, day);
 CREATE UNIQUE INDEX food_item_barcode_unique_idx ON food_item(barcode) WHERE user_id IS NULL AND barcode IS NOT NULL AND barcode <> '';
+-- One name per user among workouts in use ("A" and "a" are different); archived ones don't count.
+CREATE UNIQUE INDEX workout_user_name_unique_idx ON workout(user_id, name) WHERE archived_at IS NULL;

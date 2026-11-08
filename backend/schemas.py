@@ -451,3 +451,105 @@ class DaySummary(BaseModel):
 
     day: date
     total: Macros
+
+
+# ---------- Exercises and workouts ----------
+
+ExerciseCategory = Literal[
+    "strength", "powerlifting", "olympic weightlifting", "strongman", "plyometrics", "stretching", "cardio"
+]
+
+
+class ExerciseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    source_id: str
+    name: str
+    muscle: str
+    secondary_muscles: list[str]
+    mechanic: str | None
+    equipment: str | None
+    instructions: str | None
+    images: list[str] = Field(description="Paths in free-exercise-db's exercises/ folder: start and end photos")
+    category: ExerciseCategory
+
+
+class WorkoutExerciseIn(BaseModel):
+    """One line of a workout, as the client sends it. Its position is its place in the list."""
+
+    exercise_id: int
+    sets: int = Field(gt=0, le=20, description="Number of sets")
+    min_reps: int = Field(gt=0, le=100, description="Fewest reps per set")
+    max_reps: int = Field(gt=0, le=100, description="Most reps per set; equal to min_reps for a fixed number")
+
+    @model_validator(mode="after")
+    def rep_range(self) -> "WorkoutExerciseIn":
+        if self.max_reps < self.min_reps:
+            raise ValueError("max_reps can't be less than min_reps")
+        return self
+
+
+class WorkoutExerciseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    position: int
+    sets: int
+    min_reps: int
+    max_reps: int
+    exercise: ExerciseOut
+
+
+def check_no_repeats(lines: list[WorkoutExerciseIn]) -> list[WorkoutExerciseIn]:
+    """Each exercise at most once per workout; set() drops repeats, so a shorter set means one repeated."""
+    ids = [line.exercise_id for line in lines]
+    if len(ids) != len(set(ids)):
+        raise ValueError("an exercise can appear only once in a workout")
+    return lines
+
+
+class WorkoutBase(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, description='The name of the workout, like "Full body" or "A"')
+
+
+class WorkoutCreate(WorkoutBase):
+    exercises: list[WorkoutExerciseIn] = Field(min_length=1, max_length=20, description="The exercises, in order")
+
+    @field_validator("exercises")
+    @classmethod
+    def no_repeats(cls, lines: list[WorkoutExerciseIn]) -> list[WorkoutExerciseIn]:
+        return check_no_repeats(lines)
+
+
+class WorkoutUpdate(BaseModel):
+    """PATCH: every field optional. Sending `exercises` replaces the whole list."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str | None = Field(None, min_length=1)
+    exercises: list[WorkoutExerciseIn] | None = Field(
+        None, min_length=1, max_length=20, description="The exercises, in order"
+    )
+
+    @field_validator("name", "exercises")
+    @classmethod
+    def not_null(cls, value):
+        # Leaving a field out means "don't change it"; sending null for a required field is an error.
+        if value is None:
+            raise ValueError("cannot be null")
+        return value
+
+    @field_validator("exercises")
+    @classmethod
+    def no_repeats(cls, lines: list[WorkoutExerciseIn]) -> list[WorkoutExerciseIn]:
+        # not_null runs first and has already rejected None.
+        return check_no_repeats(lines)
+
+
+class WorkoutOut(WorkoutBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    exercises: list[WorkoutExerciseOut]

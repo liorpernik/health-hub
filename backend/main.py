@@ -5,16 +5,28 @@ import requests
 from fastapi import Depends, FastAPI, HTTPException, Path, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from auth import create_access_token, get_current_user_id, hash_password, verify_password
 from db import get_db
-from models import AppUser, FoodItem, FoodSource, LogEntry, Recipe, RecipeComponent, WeightEntry
+from models import (
+    AppUser,
+    Exercise,
+    FoodItem,
+    FoodSource,
+    LogEntry,
+    Recipe,
+    RecipeComponent,
+    WeightEntry,
+    Workout,
+    WorkoutExercise,
+)
 from openfoodfacts import get_product, search_products, to_food_info, to_food_values, to_search_result
 from schemas import (
     DayLog,
     DaySummary,
+    ExerciseOut,
     FoodItemCreate,
     FoodItemOut,
     FoodItemUpdate,
@@ -33,6 +45,10 @@ from schemas import (
     UserOut,
     WeightEntryIn,
     WeightEntryOut,
+    WorkoutCreate,
+    WorkoutExerciseIn,
+    WorkoutOut,
+    WorkoutUpdate,
     check_quantity,
 )
 
@@ -149,7 +165,9 @@ def delete_food_item(food_id: int, db: SessionDep, user_id: CurrentUserId):
 
 
 @app.post("/api/foods/barcode/{barcode}", response_model=FoodItemOut)
-def create_food_from_barcode(barcode: Annotated[str, Path(pattern=r"^\d{8,14}$")], db: SessionDep, user_id: CurrentUserId):
+def create_food_from_barcode(
+    barcode: Annotated[str, Path(pattern=r"^\d{8,14}$")], db: SessionDep, user_id: CurrentUserId
+):
     """The food with this barcode: yours first, then a shared one, else fetched from OpenFoodFacts and saved as shared."""
     food = db.scalar(select(FoodItem).where(FoodItem.barcode == barcode, FoodItem.user_id == user_id))
     if food is None:
@@ -182,11 +200,17 @@ def create_food_from_barcode(barcode: Annotated[str, Path(pattern=r"^\d{8,14}$")
     db.refresh(db_food_item)
     return db_food_item
 
-@app.get("/api/foods/{id}/last-amount", response_model=LogEntryOut | None)
-def get_last_amount(id: int, db: SessionDep, user_id: CurrentUserId):
-    """Get the last amount of a food item."""
-    food = db.scalar(select(LogEntry).where(LogEntry.food_item_id == id, LogEntry.user_id == user_id).order_by(LogEntry.day.desc(), LogEntry.id.desc()).limit(1))
-    return food 
+
+@app.get("/api/foods/{food_id}/last-amount", response_model=LogEntryOut | None)
+def get_last_amount(food_id: int, db: SessionDep, user_id: CurrentUserId):
+    """Your newest log entry of this food (latest day, then latest added), or None."""
+    return db.scalar(
+        select(LogEntry)
+        .where(LogEntry.food_item_id == food_id, LogEntry.user_id == user_id)
+        .order_by(LogEntry.day.desc(), LogEntry.id.desc())
+        .limit(1)
+    )
+
 
 # ---------- Recipes ----------
 
@@ -519,3 +543,124 @@ def delete_log_entry(entry_id: int, db: SessionDep, user_id: CurrentUserId):
     entry = get_own_entry(db, user_id, entry_id)
     db.delete(entry)
     db.commit()
+
+
+# ---------- Exercises and workouts ----------
+
+
+def fetch_workout(db: Session, user_id: int, workout_id: int) -> Workout:
+    """The caller's workout that is not archived, or 404."""
+    workout = db.get(Workout, workout_id)
+    if workout is None or workout.user_id != user_id or workout.archived_at is not None:
+        raise HTTPException(status_code=404, detail="Workout not found")
+    return workout
+
+
+def check_exercises(db: Session, lines: list[WorkoutExerciseIn]) -> None:
+    """Raise 422 unless every line's exercise exists (otherwise the foreign key fails with a 500)."""
+    for line in lines:
+        if db.get(Exercise, line.exercise_id) is None:
+            raise HTTPException(status_code=422, detail=f"Exercise {line.exercise_id} not found")
+
+
+def check_name_free(db: Session, user_id: int, name: str, workout_id: int | None = None) -> None:
+    """Raise 409 if another of your workouts in use has this exact name. `workout_id` is the one being renamed."""
+    taken = db.scalar(
+        select(
+            exists().where(
+                Workout.user_id == user_id,
+                Workout.name == name,
+                Workout.archived_at.is_(None),
+                Workout.id != workout_id,  # renaming a workout to its own name isn't a clash
+            )
+        )
+    )
+    if taken:
+        raise HTTPException(status_code=409, detail=f'You already have a workout named "{name}"')
+
+
+def to_lines(lines: list[WorkoutExerciseIn]) -> list[WorkoutExercise]:
+    """The workout's rows, numbered 1..n in the order the client sent them."""
+    return [WorkoutExercise(**line.model_dump(), position=position) for position, line in enumerate(lines, start=1)]
+
+
+@app.get("/api/exercises/{exercise_id}", response_model=ExerciseOut, dependencies=[Depends(get_current_user_id)])
+def get_exercise(exercise_id: int, db: SessionDep):
+    exercise = db.get(Exercise, exercise_id)
+    if exercise is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    return exercise
+
+
+@app.get("/api/workouts/{workout_id}", response_model=WorkoutOut)
+def get_workout(workout_id: int, db: SessionDep, user_id: CurrentUserId):
+    return fetch_workout(db, user_id, workout_id)
+
+
+@app.post("/api/workouts", response_model=WorkoutOut, status_code=201)
+def create_workout(workout: WorkoutCreate, db: SessionDep, user_id: CurrentUserId):
+    check_name_free(db, user_id, workout.name)
+    check_exercises(db, workout.exercises)
+    db_workout = Workout(
+        **workout.model_dump(exclude={"exercises"}),
+        user_id=user_id,
+        exercises=to_lines(workout.exercises),
+    )
+    db.add(db_workout)
+    db.commit()
+    db.refresh(db_workout)
+    return db_workout
+
+
+@app.get("/api/workouts", response_model=list[WorkoutOut])
+def list_workouts(db: SessionDep, user_id: CurrentUserId):
+    # Ids grow as workouts are created, so this is creation order (A before B).
+    stmt = select(Workout).where(Workout.user_id == user_id, Workout.archived_at.is_(None)).order_by(Workout.id)
+    return db.scalars(stmt).all()
+
+
+@app.delete("/api/workouts/{workout_id}", status_code=204)
+def delete_workout(workout_id: int, db: SessionDep, user_id: CurrentUserId):
+    # Archive instead of deleting, so future workout logs that point at it stay correct.
+    workout = fetch_workout(db, user_id, workout_id)
+    workout.archived_at = func.now()
+    db.commit()
+
+
+@app.patch("/api/workouts/{workout_id}", response_model=WorkoutOut)
+def update_workout(workout_id: int, changes: WorkoutUpdate, db: SessionDep, user_id: CurrentUserId):
+    workout = fetch_workout(db, user_id, workout_id)
+    if changes.name is not None:
+        check_name_free(db, user_id, changes.name, workout.id)
+        workout.name = changes.name
+    if changes.exercises is not None:
+        check_exercises(db, changes.exercises)
+        # Assigning a new list replaces it; delete-orphan removes the old rows.
+        workout.exercises = to_lines(changes.exercises)
+    db.commit()
+    return workout
+
+
+@app.get(
+    "/api/exercises/{exercise_id}/replacements",
+    response_model=list[ExerciseOut],
+    dependencies=[Depends(get_current_user_id)],
+)
+def get_replacement_exercises(exercise_id: int, db: SessionDep):
+    exercise = db.get(Exercise, exercise_id)
+    if exercise is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+
+    stmt = (
+        select(Exercise)
+        .where(
+            and_(Exercise.muscle == exercise.muscle, Exercise.category == exercise.category, Exercise.id != exercise.id)
+        )
+        .order_by(
+            (Exercise.mechanic == exercise.mechanic).desc().nulls_last(),
+            Exercise.secondary_muscles.overlap(exercise.secondary_muscles).desc(),
+            Exercise.name.asc(),
+        )
+        .limit(15)
+    )
+    return db.scalars(stmt).all()
