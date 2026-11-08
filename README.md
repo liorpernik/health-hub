@@ -1,7 +1,8 @@
 # Health Hub
 
 A personal health web app for daily use on a phone: food logging with macros,
-saved recipes, barcode scanning, and later a workout routine.
+saved recipes, barcode scanning, and a workout routine with exercise photos and
+replacement suggestions.
 
 **Stack:** FastAPI · SQLAlchemy 2.0 · Alembic · PostgreSQL 17 · React + Vite + TypeScript · Docker Compose
 
@@ -23,8 +24,11 @@ saved recipes, barcode scanning, and later a workout routine.
 | Progress: weight chart, month calendar with protein/carbs/fat rings per day | done |
 | Tests run by GitHub Actions on every push | done |
 | Picker suggests the amount you logged last time (grams or servings) | done |
-| HTTPS for the dev server, so the camera works on a phone | planned |
-| Workout routine | later |
+| HTTPS for the dev server, so the camera works on a phone | done |
+| Exercise library: free-exercise-db import (876 exercises, start/end photos) | done |
+| Workouts: build a routine (A/B...), sets × rep range, reorder, rename, delete | done |
+| Workout tab: exercises grouped by muscle; exercise sheet with photos, steps, video link, replacement suggestions | done |
+| Exercise picker: search by name and/or browse by muscle | done |
 
 ## Run with Docker (recommended)
 
@@ -93,12 +97,27 @@ In `/docs`, click **Authorize** and log in to try them.
 | POST | `/api/recipes` | `RecipeCreate` | `RecipeOut`, 201 |
 | PATCH | `/api/recipes/{id}` | `RecipeUpdate` (`components` replaces the whole list) | `RecipeOut` |
 | DELETE | `/api/recipes/{id}` | – | 204; archives it (`archived_at`), never deletes |
+| GET | `/api/exercises/search?query=&muscle=` | – | `list[ExerciseOut]`, at most 50; needs `query`, `muscle` or both (422 otherwise). With `query`: every word matches, names starting with the first word first, then shorter names. With only `muscle`: strength first, then compound, then by name |
+| GET | `/api/exercises/{id}` | – | `ExerciseOut`: muscles, mechanic, equipment, instructions (one step per line), `images` (paths in free-exercise-db), category |
+| GET | `/api/exercises/{id}/replacements` | – | `list[ExerciseOut]`, at most 15: same muscle and category, not itself; same mechanic first, then sharing a secondary muscle, then by name |
+| GET | `/api/workouts` | – | `list[WorkoutOut]`: your workouts in creation order, each with its exercises in order |
+| GET | `/api/workouts/{id}` | – | `WorkoutOut`; 404 if missing or not yours |
+| POST | `/api/workouts` | `WorkoutCreate` (name, exercises) | `WorkoutOut`, 201; 409 if you have a workout with that name |
+| PATCH | `/api/workouts/{id}` | `WorkoutUpdate` (name and/or `exercises`, which replaces the whole list) | `WorkoutOut`; 409 if the new name is taken |
+| DELETE | `/api/workouts/{id}` | – | 204; deletes it and its lines |
 
 **Recipe rules** (422 when broken):
 - At least 2 components. Each is a food in grams (`amount_g`) or servings
   (`servings` × the food's `serving_g`), or another recipe in portions (`servings`).
 - Servings of a food need a `serving_g`; it can't be cleared while used that way (409).
 - Recipes nest one level only: a recipe inside another can contain only foods.
+
+**Workout rules** (422 when broken):
+- 1 to 20 exercises, each at most once. Each line is `exercise_id`, `sets`
+  (1–20), `min_reps` and `max_reps` (1–100, max ≥ min; equal for a fixed count).
+- The order of `exercises` is the order of the workout: the backend numbers the
+  lines 1..n (`position`); clients don't send positions.
+- Names are unique per user and case-sensitive ("A" and "a" are different).
 
 `RecipeOut` includes each component's `macros` (that line's total) and the
 recipe's `per_serving` (all lines ÷ `servings_count`), calculated by the backend.
@@ -137,6 +156,21 @@ docker compose exec backend python import_tzameret.py
 It skips homemade dishes, survey categories, duplicates weighed with skin or
 pits, and infant/medical formulas (see `is_wanted`). OpenFoodFacts products are
 not imported: each is saved the first time someone scans or picks it.
+
+## Exercise library
+
+The exercises come from [free-exercise-db](https://github.com/yuhonas/free-exercise-db)
+(public domain). Import them once on a new database; a second run finds each
+exercise by its free-exercise-db id (`source_id`) and updates it in place:
+
+```powershell
+docker compose exec backend python import_exercises.py
+```
+
+All 7 categories are imported (strength, powerlifting, olympic weightlifting,
+strongman, plyometrics, stretching, cardio). The photos are not copied: the API
+returns their paths, and the frontend loads them from the project's GitHub
+repository.
 
 ## Tests
 

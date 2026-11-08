@@ -1,15 +1,22 @@
 import { useEffect, useState } from "react";
 import { fetchWorkouts } from "../api";
+import { EditButton } from "../components/CardParts";
 import ExerciseSheet from "../components/ExerciseSheet";
+import WorkoutSheet from "../components/WorkoutSheet";
 import type { Exercise, Workout } from "../types";
 import { formatSetsReps, groupByMuscle } from "../workouts";
+
+// Which editing sheet is open: none, "new workout", or "edit this workout".
+type SheetState = { mode: "closed" } | { mode: "add" } | { mode: "edit"; workout: Workout };
 
 export default function WorkoutPage() {
   const [workouts, setWorkouts] = useState<Workout[] | null>(null); // null: still loading
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [openExercise, setOpenExercise] = useState<Exercise | null>(null);
-  // Counts how many times the sheet was opened. Used as its key, so each opening starts fresh.
+  const [sheet, setSheet] = useState<SheetState>({ mode: "closed" });
+  // Count how many times each sheet was opened. Used as its key, so each opening starts fresh.
+  const [exerciseOpenings, setExerciseOpenings] = useState(0);
   const [sheetOpenings, setSheetOpenings] = useState(0);
 
   useEffect(() => {
@@ -28,8 +35,24 @@ export default function WorkoutPage() {
   }, []);
 
   function showExercise(exercise: Exercise) {
-    setSheetOpenings((count) => count + 1);
+    setExerciseOpenings((count) => count + 1);
     setOpenExercise(exercise);
+  }
+
+  function openSheet(state: SheetState) {
+    setSheetOpenings((count) => count + 1);
+    setSheet(state);
+  }
+
+  // After saving, show the saved workout; after deleting, the first one left.
+  async function handleSaved(saved?: Workout) {
+    setSheet({ mode: "closed" });
+    setSelectedId(saved?.id ?? null);
+    try {
+      setWorkouts(await fetchWorkouts());
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Could not load workouts");
+    }
   }
 
   // The chosen workout, or the first one until you choose.
@@ -71,13 +94,16 @@ export default function WorkoutPage() {
       {workouts?.length === 0 && (
         <div className="empty">
           <p className="empty-title">No workouts yet</p>
-          <p>Building a workout here comes next.</p>
+          <p>Tap + to build your first workout.</p>
         </div>
       )}
 
       {workout && (
         <>
-          {workouts && workouts.length === 1 && <h2 className="workout-name">{workout.name}</h2>}
+          <div className="workout-title-row">
+            <h2 className="workout-name">{workout.name}</h2>
+            <EditButton name={workout.name} onClick={() => openSheet({ mode: "edit", workout })} />
+          </div>
           <div className="foods">
             {groupByMuscle(workout.exercises).map(({ group, lines }) => (
               <section key={group} className="food workout-group" aria-label={group}>
@@ -101,11 +127,22 @@ export default function WorkoutPage() {
         </>
       )}
 
+      <button type="button" className="fab" onClick={() => openSheet({ mode: "add" })} aria-label="New workout">
+        +
+      </button>
+
       <ExerciseSheet
-        key={sheetOpenings}
+        key={`exercise-${exerciseOpenings}`}
         open={openExercise !== null}
         exercise={openExercise}
         onClose={() => setOpenExercise(null)}
+      />
+      <WorkoutSheet
+        key={`workout-${sheetOpenings}`}
+        open={sheet.mode !== "closed"}
+        workout={sheet.mode === "edit" ? sheet.workout : undefined}
+        onClose={() => setSheet({ mode: "closed" })}
+        onSaved={handleSaved}
       />
     </>
   );

@@ -211,6 +211,19 @@ def test_search_can_filter_by_muscle(client, db):
     assert search(client, query="bench") == ["Bench Dips", "Bench Press"]
 
 
+def test_search_by_muscle_alone_lists_strength_and_compounds_first(client, db):
+    # Purpose: browsing a muscle without a name. Strength exercises come before other categories,
+    # compound before isolation (no mechanic last), then by name; other muscles are left out.
+    add_exercise(db, "Stretch", "Chest Stretch", "chest", mechanic=None, category="stretching")
+    add_exercise(db, "Fly", "Fly", "chest", mechanic="isolation")
+    add_exercise(db, "Pec_Deck", "Pec Deck", "chest", mechanic=None)
+    add_exercise(db, "Push_Up", "Push-Up", "chest")
+    add_exercise(db, "Bench", "Bench Press", "chest")
+    add_exercise(db, "Squat", "Squat", "quadriceps")
+
+    assert search(client, muscle="chest") == ["Bench Press", "Push-Up", "Fly", "Pec Deck", "Chest Stretch"]
+
+
 def test_search_is_limited_to_50(client, db):
     for number in range(55):
         add_exercise(db, f"Press_{number:02}", f"Press {number:02}", "chest")
@@ -220,12 +233,13 @@ def test_search_is_limited_to_50(client, db):
 
 @pytest.mark.parametrize(
     "params",
-    [{"query": "   "}, {}, {"query": "press", "muscle": "chset"}],
-    ids=["blank query", "no query", "unknown muscle"],
+    [{"query": "   "}, {}, {"query": "press", "muscle": "chset"}, {"muscle": "chset"}],
+    ids=["blank query", "neither query nor muscle", "unknown muscle", "unknown muscle alone"],
 )
 def test_search_rejects_bad_input(client, params):
-    # Purpose: a query needs some text, and muscle must be one of the 17 (a typo is an error,
-    # not an empty result).
+    # Purpose: a query needs some text; without a query or a muscle there's nothing to search by
+    # (and no way to download the whole library); muscle must be one of the 17 (a typo is an
+    # error, not an empty result).
     assert client.get("/api/exercises/search", params=params).status_code == 422
 
 
@@ -330,8 +344,8 @@ def test_workouts_need_login(anon_client):
 # GET /api/workouts and /api/workouts/{workout_id}
 
 
-def test_list_workouts_in_creation_order_without_archived(client, bench, row):
-    # Purpose: A before B (creation order), and archived workouts disappear from the list.
+def test_list_workouts_in_creation_order_without_deleted(client, bench, row):
+    # Purpose: A before B (creation order), and deleted workouts disappear from the list.
     a = make_workout(client, "A", [line(bench)])
     make_workout(client, "B", [line(row)])
     c = make_workout(client, "C", [line(bench)])
@@ -366,6 +380,8 @@ def test_other_users_workouts_are_hidden(client, db, other_user, bench):
     assert client.get(f"/api/workouts/{theirs.id}").status_code == 404
     assert client.patch(f"/api/workouts/{theirs.id}", json={"name": "Mine"}).status_code == 404
     assert client.delete(f"/api/workouts/{theirs.id}").status_code == 404
+    db.expire_all()
+    assert db.get(Workout, theirs.id) is not None  # the 404'd delete really left it alone
 
 
 # PATCH /api/workouts/{workout_id}
@@ -419,17 +435,17 @@ def test_patch_with_unknown_exercise_keeps_the_old_list(client, bench, row):
 # DELETE /api/workouts/{workout_id}
 
 
-def test_delete_archives_instead_of_deleting(client, db, bench):
-    # Purpose: the row and its lines stay (for future workout logs); only archived_at is set,
-    # and the workout can no longer be read or edited.
-    workout = make_workout(client, "A", [line(bench)])
+def test_delete_removes_the_workout_and_its_lines(client, db, bench, row):
+    # Purpose: a real delete. The row is gone, its lines go with it (no orphans left behind),
+    # the exercises themselves stay in the library, and the workout can't be read or edited.
+    workout = make_workout(client, "A", [line(bench), line(row)])
 
     assert client.delete(f"/api/workouts/{workout['id']}").status_code == 204
 
-    archived = db.get(Workout, workout["id"])
-    db.refresh(archived)
-    assert archived.archived_at is not None
-    assert len(archived.exercises) == 1
+    db.expire_all()  # read from the database, not from objects the session already holds
+    assert db.get(Workout, workout["id"]) is None
+    assert db.scalars(select(WorkoutExercise).where(WorkoutExercise.workout_id == workout["id"])).all() == []
+    assert db.get(Exercise, bench.id) is not None
     assert client.get(f"/api/workouts/{workout['id']}").status_code == 404
     assert client.patch(f"/api/workouts/{workout['id']}", json={"name": "B"}).status_code == 404
 
@@ -496,8 +512,8 @@ def test_renaming_to_a_taken_name_is_conflict_but_to_its_own_name_is_fine(client
     assert client.patch(f"/api/workouts/{a['id']}", json={"name": "A"}).status_code == 200
 
 
-def test_archived_workouts_name_can_be_reused(client, bench):
-    # Purpose: the unique index is partial (WHERE archived_at IS NULL), so archiving "A" frees the name.
+def test_deleted_workouts_name_can_be_reused(client, bench):
+    # Purpose: deleting "A" frees the name for a new workout.
     old = make_workout(client, "A", [line(bench)])
     client.delete(f"/api/workouts/{old['id']}")
 

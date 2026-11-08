@@ -108,13 +108,12 @@ CREATE TABLE exercise (
     'neck', 'quadriceps', 'shoulders', 'traps', 'triceps'])
 );
 
--- One training day of a user's routine ("Full body", or "A" and "B"). Archived, never deleted.
+-- One training day of a user's routine ("Full body", or "A" and "B"). Deleting it deletes its lines.
 CREATE TABLE workout (
   id          SERIAL PRIMARY KEY,
   user_id     INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   name        TEXT NOT NULL CHECK (btrim(name) <> ''),
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  archived_at TIMESTAMPTZ
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- One exercise in a workout: sets × a rep range (3 × 8–12; a fixed 3 × 10 has min = max).
@@ -137,5 +136,5 @@ CREATE INDEX recipe_component_recipe_id_idx ON recipe_component(recipe_id);
 CREATE INDEX recipe_component_component_recipe_id_idx ON recipe_component(component_recipe_id);
 CREATE INDEX log_entry_user_day_idx ON log_entry(user_id, day);
 CREATE UNIQUE INDEX food_item_barcode_unique_idx ON food_item(barcode) WHERE user_id IS NULL AND barcode IS NOT NULL AND barcode <> '';
--- One name per user among workouts in use ("A" and "a" are different); archived ones don't count.
-CREATE UNIQUE INDEX workout_user_name_unique_idx ON workout(user_id, name) WHERE archived_at IS NULL;
+-- One name per user ("A" and "a" are different).
+CREATE UNIQUE INDEX workout_user_name_unique_idx ON workout(user_id, name);

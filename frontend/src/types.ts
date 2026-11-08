@@ -159,6 +159,12 @@ export type WorkoutExercise = {
 // Matches WorkoutOut: one training day of the routine ("Full body", "A", "B").
 export type Workout = { id: number; name: string; exercises: WorkoutExercise[] };
 
+// What we send for one line (WorkoutExerciseIn). No position: the list order is the order.
+export type WorkoutExerciseInput = { exercise_id: number; sets: number; min_reps: number; max_reps: number };
+
+// What we send to create a workout (WorkoutCreate); PATCH takes any part of it.
+export type WorkoutInput = { name: string; exercises: WorkoutExerciseInput[] };
+
 // What App's layout hands to every page (read with useOutletContext).
 // `setUser` replaces the logged-in user after a change, e.g. new targets.
 export type LayoutContext = { user: User; logOut: () => void; setUser: (user: User) => void };

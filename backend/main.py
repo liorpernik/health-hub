@@ -550,9 +550,9 @@ def delete_log_entry(entry_id: int, db: SessionDep, user_id: CurrentUserId):
 
 
 def fetch_workout(db: Session, user_id: int, workout_id: int) -> Workout:
-    """The caller's workout that is not archived, or 404."""
+    """The caller's workout, or 404."""
     workout = db.get(Workout, workout_id)
-    if workout is None or workout.user_id != user_id or workout.archived_at is not None:
+    if workout is None or workout.user_id != user_id:
         raise HTTPException(status_code=404, detail="Workout not found")
     return workout
 
@@ -565,13 +565,12 @@ def check_exercises(db: Session, lines: list[WorkoutExerciseIn]) -> None:
 
 
 def check_name_free(db: Session, user_id: int, name: str, workout_id: int | None = None) -> None:
-    """Raise 409 if another of your workouts in use has this exact name. `workout_id` is the one being renamed."""
+    """Raise 409 if another of your workouts has this exact name. `workout_id` is the one being renamed."""
     taken = db.scalar(
         select(
             exists().where(
                 Workout.user_id == user_id,
                 Workout.name == name,
-                Workout.archived_at.is_(None),
                 Workout.id != workout_id,  # renaming a workout to its own name isn't a clash
             )
         )
@@ -585,23 +584,34 @@ def to_lines(lines: list[WorkoutExerciseIn]) -> list[WorkoutExercise]:
     return [WorkoutExercise(**line.model_dump(), position=position) for position, line in enumerate(lines, start=1)]
 
 @app.get("/api/exercises/search", response_model=list[ExerciseOut],dependencies=[Depends(get_current_user_id)])
-def search_exercises(query: Annotated[str, Query(pattern=r"\S")], db: SessionDep, muscle: Muscle | None = None):
-    # Every word must appear somewhere in the name, in any order:
-    words = query.split()
-    word_matches = [Exercise.name.ilike(f"%{word}%") for word in words]
-    stmt = select(Exercise).where(*word_matches)
+def search_exercises(
+    db: SessionDep, query: Annotated[str | None, Query(pattern=r"\S")] = None, muscle: Muscle | None = None
+):
+    """By name, by muscle, or both. At least one is needed, so the whole library is never sent at once."""
+    if query is None and muscle is None:
+        raise HTTPException(status_code=422, detail="Search by name, by muscle, or both")
+
+    stmt = select(Exercise)
     if muscle is not None:
         stmt = stmt.where(Exercise.muscle == muscle)
 
-    stmt = (
-        stmt
-        .order_by(
+    if query is not None:
+        # Every word must appear somewhere in the name, in any order:
+        words = query.split()
+        word_matches = [Exercise.name.ilike(f"%{word}%") for word in words]
+        stmt = stmt.where(*word_matches).order_by(
             Exercise.name.ilike(f"{words[0]}%").desc(),  # names that start with the first word
             func.length(Exercise.name),  # then shorter names: the plain exercise before its variants
-            Exercise.name,  # then alphabetical, so equal results keep a stable order
         )
-        .limit(50)
-    )
+    else:
+        # Browsing a muscle: what fits a routine first.
+        stmt = stmt.order_by(
+            (Exercise.category == "strength").desc(),  # strength before stretches, cardio and the rest
+            (Exercise.mechanic == "compound").desc().nulls_last(),  # then compound before isolation
+        )
+
+    # Then alphabetical, so equal results keep a stable order.
+    stmt = stmt.order_by(Exercise.name).limit(50)
     return db.scalars(stmt).all()
 
 @app.get("/api/exercises/{exercise_id}", response_model=ExerciseOut, dependencies=[Depends(get_current_user_id)])
@@ -635,15 +645,15 @@ def create_workout(workout: WorkoutCreate, db: SessionDep, user_id: CurrentUserI
 @app.get("/api/workouts", response_model=list[WorkoutOut])
 def list_workouts(db: SessionDep, user_id: CurrentUserId):
     # Ids grow as workouts are created, so this is creation order (A before B).
-    stmt = select(Workout).where(Workout.user_id == user_id, Workout.archived_at.is_(None)).order_by(Workout.id)
+    stmt = select(Workout).where(Workout.user_id == user_id).order_by(Workout.id)
     return db.scalars(stmt).all()
 
 
 @app.delete("/api/workouts/{workout_id}", status_code=204)
 def delete_workout(workout_id: int, db: SessionDep, user_id: CurrentUserId):
-    # Archive instead of deleting, so future workout logs that point at it stay correct.
+    # Its lines are deleted with it (delete-orphan in the model, ON DELETE CASCADE in the database).
     workout = fetch_workout(db, user_id, workout_id)
-    workout.archived_at = func.now()
+    db.delete(workout)
     db.commit()
 
 

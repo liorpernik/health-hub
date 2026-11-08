@@ -189,21 +189,14 @@ class Workout(Base):
     __table_args__ = (
         CheckConstraint("btrim(name) != ''", name="workout_name_non_empty"),
         Index("workout_user_id_idx", "user_id"),
-        # One name per user among workouts in use; archived ones don't count, so a name can be reused.
-        Index(
-            "workout_user_name_unique_idx",
-            "user_id",
-            "name",
-            unique=True,
-            postgresql_where=text("archived_at IS NULL"),
-        ),
+        # One name per user ("A" and "a" are different).
+        Index("workout_user_name_unique_idx", "user_id", "name", unique=True),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     exercises: Mapped[list["WorkoutExercise"]] = relationship(
         cascade="all, delete-orphan", order_by="WorkoutExercise.position"
     )

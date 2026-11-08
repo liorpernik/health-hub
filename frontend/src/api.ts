@@ -14,6 +14,7 @@ import type {
   User,
   WeightEntry,
   Workout,
+  WorkoutInput,
 } from "./types";
 
 // An error with a message that can be shown to the user as is.
@@ -208,9 +209,33 @@ export function archiveRecipe(id: number): Promise<void> {
 
 // ---------- Workouts ----------
 
-// Your workouts in the order you created them (A before B); archived ones are left out.
+// Your workouts in the order you created them (A before B).
 export function fetchWorkouts(): Promise<Workout[]> {
   return request("/api/workouts");
+}
+
+// 409 when you already have a workout with this name; 422 for an unknown or repeated exercise.
+export function createWorkout(workout: WorkoutInput): Promise<Workout> {
+  return request("/api/workouts", { method: "POST", body: JSON.stringify(workout) });
+}
+
+// A new exercises list replaces the old one as a whole.
+export function updateWorkout(id: number, changes: Partial<WorkoutInput>): Promise<Workout> {
+  return request(`/api/workouts/${id}`, { method: "PATCH", body: JSON.stringify(changes) });
+}
+
+// Deletes the workout and its lines for good; the exercises stay in the library.
+export function deleteWorkout(id: number): Promise<void> {
+  return request(`/api/workouts/${id}`, { method: "DELETE" });
+}
+
+// Library exercises (at most 50) whose name has every word of `query`, for one `muscle`, or both.
+// With only a muscle, strength exercises and compounds come first. Needs at least one of the two.
+export function searchExercises(query: string, muscle: string): Promise<Exercise[]> {
+  const params = new URLSearchParams();
+  if (query) params.set("query", query);
+  if (muscle) params.set("muscle", muscle);
+  return request(`/api/exercises/search?${params}`);
 }
 
 // Up to 15 exercises for the same muscle and category, the most similar first.

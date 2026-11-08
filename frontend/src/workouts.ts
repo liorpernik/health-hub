@@ -25,6 +25,15 @@ export function muscleGroup(muscle: string): string {
   return MUSCLE_GROUPS[muscle] ?? "Other";
 }
 
+// The 17 muscles under their group, for the picker's muscle filter.
+export function musclesByGroup(): { group: string; muscles: string[] }[] {
+  const groups = new Map<string, string[]>();
+  for (const [muscle, group] of Object.entries(MUSCLE_GROUPS)) {
+    groups.set(group, [...(groups.get(group) ?? []), muscle]);
+  }
+  return [...groups].map(([group, muscles]) => ({ group, muscles }));
+}
+
 // The workout's lines by muscle group. Groups come in the order their first exercise
 // appears, and lines keep their workout order inside a group.
 export function groupByMuscle(lines: WorkoutExercise[]): { group: string; lines: WorkoutExercise[] }[] {

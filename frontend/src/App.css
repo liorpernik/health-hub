@@ -1520,10 +1520,19 @@ textarea::placeholder {
   margin-bottom: 16px;
 }
 
-.workout-name {
+.workout-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin: 0 4px 12px;
+}
+
+.workout-name {
+  margin: 0;
   font-size: 1.1rem;
   color: var(--text-strong);
+  overflow-wrap: anywhere;
 }
 
 .workout-group {
@@ -1618,4 +1627,52 @@ textarea::placeholder {
 .video-link {
   display: inline-block;
   margin: 12px 4px 0;
+}
+
+/* Workout sheet: each line is the name with its buttons, then sets and reps underneath. */
+.workout-line {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.workout-line-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.workout-line-top .icon-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.workout-line-numbers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.workout-sheet h3 .unit {
+  margin-left: 4px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Exercise picker: the search box with the muscle filter beside it. */
+.exercise-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  gap: 8px;
+}
+
+.pick-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pick-row:disabled:hover {
+  background: none;
 }
