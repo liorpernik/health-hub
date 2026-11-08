@@ -7,6 +7,7 @@ import ProgressPage from "./pages/ProgressPage";
 import RecipesPage from "./pages/RecipesPage";
 import SettingsPage from "./pages/SettingsPage";
 import TodayPage from "./pages/TodayPage";
+import WorkoutPage from "./pages/WorkoutPage";
 import type { LayoutContext, User } from "./types";
 import "./App.css";
 
@@ -80,6 +81,7 @@ export default function App() {
           <Route index element={<TodayPage />} />
           <Route path="recipes" element={<RecipesPage />} />
           <Route path="progress" element={<ProgressPage />} />
+          <Route path="workout" element={<WorkoutPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
       </Routes>

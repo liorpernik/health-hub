@@ -458,6 +458,25 @@ class DaySummary(BaseModel):
 ExerciseCategory = Literal[
     "strength", "powerlifting", "olympic weightlifting", "strongman", "plyometrics", "stretching", "cardio"
 ]
+Muscle = Literal[
+    "abdominals",
+    "abductors",
+    "adductors",
+    "biceps",
+    "calves",
+    "chest",
+    "forearms",
+    "glutes",
+    "hamstrings",
+    "lats",
+    "lower back",
+    "middle back",
+    "neck",
+    "quadriceps",
+    "shoulders",
+    "traps",
+    "triceps",
+]
 
 
 class ExerciseOut(BaseModel):
@@ -466,7 +485,7 @@ class ExerciseOut(BaseModel):
     id: int
     source_id: str
     name: str
-    muscle: str
+    muscle: Muscle
     secondary_muscles: list[str]
     mechanic: str | None
     equipment: str | None

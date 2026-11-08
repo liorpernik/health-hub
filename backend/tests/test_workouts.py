@@ -164,6 +164,75 @@ def test_replacements_need_login(anon_client):
     assert anon_client.get("/api/exercises/1/replacements").status_code == 401
 
 
+# GET /api/exercises/search
+
+
+def search(client, **params):
+    response = client.get("/api/exercises/search", params=params)
+    assert response.status_code == 200, response.text
+    return [entry["name"] for entry in response.json()]
+
+
+def test_search_needs_every_word_in_any_order(client, db):
+    # Purpose: the picker's search box. Every word must be in the name, in any order and any case;
+    # also proves "search" isn't read as an exercise id (the route is declared first).
+    add_exercise(db, "Bench", "Barbell Bench Press", "chest")
+    add_exercise(db, "Incline", "Incline Dumbbell Press", "chest")
+    add_exercise(db, "Curl", "Barbell Curl", "biceps")
+
+    assert search(client, query="PRESS bench") == ["Barbell Bench Press"]
+    assert search(client, query="barbell") == ["Barbell Curl", "Barbell Bench Press"]
+
+
+def test_search_ranks_names_starting_with_the_first_word(client, db):
+    # Purpose: the ranking. Names starting with the first word come first, then shorter names
+    # (the plain exercise before its variants), then by name.
+    add_exercise(db, "Close_Grip", "Close-Grip Dumbbell Bench Press", "triceps")
+    add_exercise(db, "Barbell_Bench", "Barbell Bench Press", "chest")
+    add_exercise(db, "Bench_Press_PL", "Bench Press - Powerlifting", "chest")
+    add_exercise(db, "Bench_Dips", "Bench Dips", "triceps")
+    add_exercise(db, "Bench_Jump", "Bench Jump", "quadriceps")
+
+    assert search(client, query="bench") == [
+        "Bench Dips",
+        "Bench Jump",
+        "Bench Press - Powerlifting",
+        "Barbell Bench Press",
+        "Close-Grip Dumbbell Bench Press",
+    ]
+
+
+def test_search_can_filter_by_muscle(client, db):
+    # Purpose: ?muscle= keeps only exercises for that muscle; without it, every muscle matches.
+    add_exercise(db, "Bench", "Bench Press", "chest")
+    add_exercise(db, "Bench_Dips", "Bench Dips", "triceps")
+
+    assert search(client, query="bench", muscle="triceps") == ["Bench Dips"]
+    assert search(client, query="bench") == ["Bench Dips", "Bench Press"]
+
+
+def test_search_is_limited_to_50(client, db):
+    for number in range(55):
+        add_exercise(db, f"Press_{number:02}", f"Press {number:02}", "chest")
+
+    assert search(client, query="press") == [f"Press {number:02}" for number in range(50)]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"query": "   "}, {}, {"query": "press", "muscle": "chset"}],
+    ids=["blank query", "no query", "unknown muscle"],
+)
+def test_search_rejects_bad_input(client, params):
+    # Purpose: a query needs some text, and muscle must be one of the 17 (a typo is an error,
+    # not an empty result).
+    assert client.get("/api/exercises/search", params=params).status_code == 422
+
+
+def test_search_needs_login(anon_client):
+    assert anon_client.get("/api/exercises/search", params={"query": "press"}).status_code == 401
+
+
 # POST /api/workouts
 
 

@@ -1513,3 +1513,109 @@ textarea::placeholder {
   color: var(--text-strong);
   box-shadow: 0 1px 3px rgb(16 32 26 / 0.12);
 }
+
+/* Workout page */
+
+.workout-switch {
+  margin-bottom: 16px;
+}
+
+.workout-name {
+  margin: 0 4px 12px;
+  font-size: 1.1rem;
+  color: var(--text-strong);
+}
+
+.workout-group {
+  padding: 8px 16px 4px;
+}
+
+.workout-group .list-title {
+  margin-top: 8px;
+}
+
+/* The last row needs no line under it: the card's edge ends the list. */
+.workout-group .pick-list li:last-child {
+  border-bottom: none;
+}
+
+.sets-reps {
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+/* Exercise sheet */
+
+.exercise-sheet .sheet-header {
+  gap: 8px;
+}
+
+.exercise-sheet .sheet-header h2 {
+  flex: 1;
+}
+
+/* The start and end photos on top of each other; the end photo fades in and out. */
+.exercise-photos {
+  display: grid;
+  aspect-ratio: 4 / 3;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #fff; /* the library photos have white backgrounds, in both themes */
+}
+
+.exercise-photos img {
+  grid-area: 1 / 1; /* both images in the same cell */
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.exercise-photos.animated img:last-child {
+  animation: exercise-switch 2.4s steps(1) infinite;
+}
+
+@keyframes exercise-switch {
+  0% { opacity: 0; }
+  50% { opacity: 1; }
+}
+
+/* With reduced motion: no animation, the two photos side by side instead. */
+@media (prefers-reduced-motion: reduce) {
+  .exercise-photos.animated {
+    grid-template-columns: 1fr 1fr;
+    aspect-ratio: 8 / 3;
+  }
+
+  .exercise-photos.animated img:last-child {
+    grid-area: 1 / 2;
+    animation: none;
+  }
+}
+
+.exercise-muscles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 4px 0;
+  font-size: 0.9rem;
+}
+
+.exercise-details {
+  margin-top: 4px;
+}
+
+.exercise-steps {
+  margin: 8px 0 0;
+  padding-left: 22px;
+  line-height: 1.5;
+}
+
+.exercise-steps li + li {
+  margin-top: 6px;
+}
+
+.video-link {
+  display: inline-block;
+  margin: 12px 4px 0;
+}

@@ -123,6 +123,42 @@ export type ProfileChanges = Partial<MacroTargets & { email: string; height_cm: 
 // Matches WeightEntryOut: your weight on one day, always in kg.
 export type WeightEntry = { id: number; day: string; weight_kg: number };
 
+// Matches ExerciseCategory: a stretch is never offered as a replacement for a strength exercise.
+export type ExerciseCategory =
+  | "strength"
+  | "powerlifting"
+  | "olympic weightlifting"
+  | "strongman"
+  | "plyometrics"
+  | "stretching"
+  | "cardio";
+
+// Matches ExerciseOut: one exercise from the shared library.
+export type Exercise = {
+  id: number;
+  source_id: string;
+  name: string;
+  muscle: string; // one of the 17 muscles
+  secondary_muscles: string[];
+  mechanic: "compound" | "isolation" | null;
+  equipment: string | null;
+  instructions: string | null; // one step per line
+  images: string[]; // paths inside free-exercise-db: start position, then end position
+  category: ExerciseCategory;
+};
+
+// Matches WorkoutExerciseOut: one line of a workout, e.g. 3 × 8–12 bench press.
+export type WorkoutExercise = {
+  position: number; // 1..n, the order the lines were sent in
+  sets: number;
+  min_reps: number;
+  max_reps: number; // equal to min_reps for a fixed count (3 × 10)
+  exercise: Exercise;
+};
+
+// Matches WorkoutOut: one training day of the routine ("Full body", "A", "B").
+export type Workout = { id: number; name: string; exercises: WorkoutExercise[] };
+
 // What App's layout hands to every page (read with useOutletContext).
 // `setUser` replaces the logged-in user after a change, e.g. new targets.
 export type LayoutContext = { user: User; logOut: () => void; setUser: (user: User) => void };

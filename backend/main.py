@@ -33,6 +33,7 @@ from schemas import (
     LogEntryIn,
     LogEntryOut,
     LogEntryUpdate,
+    Muscle,
     OpenFoodFactsProduct,
     PasswordChange,
     ProfileUpdate,
@@ -583,6 +584,25 @@ def to_lines(lines: list[WorkoutExerciseIn]) -> list[WorkoutExercise]:
     """The workout's rows, numbered 1..n in the order the client sent them."""
     return [WorkoutExercise(**line.model_dump(), position=position) for position, line in enumerate(lines, start=1)]
 
+@app.get("/api/exercises/search", response_model=list[ExerciseOut],dependencies=[Depends(get_current_user_id)])
+def search_exercises(query: Annotated[str, Query(pattern=r"\S")], db: SessionDep, muscle: Muscle | None = None):
+    # Every word must appear somewhere in the name, in any order:
+    words = query.split()
+    word_matches = [Exercise.name.ilike(f"%{word}%") for word in words]
+    stmt = select(Exercise).where(*word_matches)
+    if muscle is not None:
+        stmt = stmt.where(Exercise.muscle == muscle)
+
+    stmt = (
+        stmt
+        .order_by(
+            Exercise.name.ilike(f"{words[0]}%").desc(),  # names that start with the first word
+            func.length(Exercise.name),  # then shorter names: the plain exercise before its variants
+            Exercise.name,  # then alphabetical, so equal results keep a stable order
+        )
+        .limit(50)
+    )
+    return db.scalars(stmt).all()
 
 @app.get("/api/exercises/{exercise_id}", response_model=ExerciseOut, dependencies=[Depends(get_current_user_id)])
 def get_exercise(exercise_id: int, db: SessionDep):

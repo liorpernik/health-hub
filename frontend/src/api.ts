@@ -1,6 +1,7 @@
 import type {
   DayLog,
   DaySummary,
+  Exercise,
   FieldError,
   Food,
   LogEntry,
@@ -12,6 +13,7 @@ import type {
   RecipeInput,
   User,
   WeightEntry,
+  Workout,
 } from "./types";
 
 // An error with a message that can be shown to the user as is.
@@ -202,6 +204,18 @@ export function updateRecipe(id: number, changes: Partial<RecipeInput>): Promise
 // The backend archives instead of deleting, so past logs keep working.
 export function archiveRecipe(id: number): Promise<void> {
   return request(`/api/recipes/${id}`, { method: "DELETE" });
+}
+
+// ---------- Workouts ----------
+
+// Your workouts in the order you created them (A before B); archived ones are left out.
+export function fetchWorkouts(): Promise<Workout[]> {
+  return request("/api/workouts");
+}
+
+// Up to 15 exercises for the same muscle and category, the most similar first.
+export function fetchReplacements(exerciseId: number): Promise<Exercise[]> {
+  return request(`/api/exercises/${exerciseId}/replacements`);
 }
 
 // ---------- Log ----------
