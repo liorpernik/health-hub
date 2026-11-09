@@ -1,13 +1,18 @@
+import base64
 from datetime import date
+from decimal import Decimal
 from typing import Annotated
 
+import anthropic
 import requests
-from fastapi import Depends, FastAPI, HTTPException, Path, Query
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import ValidationError
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
+from ai import AiDep
 from auth import create_access_token, get_current_user_id, hash_password, verify_password
 from db import get_db
 from models import (
@@ -30,6 +35,8 @@ from schemas import (
     FoodItemCreate,
     FoodItemOut,
     FoodItemUpdate,
+    LabelDraft,
+    LabelReading,
     LogEntryIn,
     LogEntryOut,
     LogEntryUpdate,
@@ -52,9 +59,7 @@ from schemas import (
     WorkoutUpdate,
     check_quantity,
 )
-
 app = FastAPI()
-
 SessionDep = Annotated[Session, Depends(get_db)]
 
 
@@ -694,3 +699,75 @@ def get_replacement_exercises(exercise_id: int, db: SessionDep):
         .limit(15)
     )
     return db.scalars(stmt).all()
+
+
+
+LABEL_PHOTO_TYPES = ("image/jpeg", "image/png", "image/webp")
+MAX_LABEL_PHOTO_BYTES = 5 * 1024 * 1024  # 5 MB; the app shrinks photos well below this before sending
+
+
+@app.post("/api/foods/label-scan", response_model=LabelDraft, dependencies=[Depends(get_current_user_id)])
+def scan_label(photo: UploadFile, client: AiDep):
+    """Reads a nutrition label photo into a food draft for the "Add a food" form. Nothing is saved."""
+    if photo.content_type not in LABEL_PHOTO_TYPES:
+        raise HTTPException(status_code=415, detail="Send a JPEG, PNG or WebP photo")
+    if photo.size is not None and photo.size > MAX_LABEL_PHOTO_BYTES:
+        raise HTTPException(status_code=413, detail="The photo is too big (at most 5 MB)")
+
+    photo_content = photo.file.read()
+    image_b64 = base64.standard_b64encode(photo_content).decode()  # bytes → base64 bytes → str
+
+    try:
+        response = client.messages.parse(
+            model="claude-haiku-5-5",
+            max_tokens=1024,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {"type": "base64", "media_type": photo.content_type, "data": image_b64},
+                        },
+                        {
+                            "type": "text",
+                            "text": "This is a photo of a food's nutrition facts label. Copy the calories, protein, "
+                            "carbohydrates and fat exactly as printed, and say whether they are per 100 g or per "
+                            "serving. If per serving, give the serving size in grams. Fill in the name and brand "
+                            "only if they are printed. If the label is unreadable or isn't a nutrition label, say so.",
+                        },
+                    ],
+                }
+            ],
+            output_format=LabelReading,
+        )
+    except anthropic.APIError:
+        raise HTTPException(status_code=502, detail="The label reader is unavailable, try again later")
+
+    reading = response.parsed_output  # None when the model refused
+    if reading is None or not reading.readable:
+        raise HTTPException(status_code=422, detail="The label is unreadable or isn't a nutrition label")
+    if None in (reading.kcal, reading.protein, reading.carbs, reading.fat):
+        raise HTTPException(status_code=422, detail="Couldn't read all of calories, protein, carbs and fat")
+    if reading.per == "serving" and not reading.serving_g:
+        raise HTTPException(status_code=422, detail="The label says 'per serving' but doesn't give the serving size")
+
+    serving_g = Decimal(str(reading.serving_g)) if reading.serving_g else None
+    factor = Decimal(100) / serving_g if reading.per == "serving" else Decimal(1)
+
+    def per_100g(value: float) -> Decimal:
+        return (Decimal(str(value)) * factor).quantize(Decimal("0.1"))
+
+    try:
+        return LabelDraft(
+            name=reading.name or "",
+            brand=reading.brand,
+            serving_g=serving_g,
+            kcal_100g=per_100g(reading.kcal),
+            protein_100g=per_100g(reading.protein),
+            carbs_100g=per_100g(reading.carbs),
+            fat_100g=per_100g(reading.fat),
+        )
+    except ValidationError:
+        # a misread, not real food data
+        raise HTTPException(status_code=422, detail="The numbers read from the label don't look right, try another photo")

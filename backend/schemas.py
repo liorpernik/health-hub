@@ -261,6 +261,31 @@ class FoodItemOut(FoodItemBase):
             fat=self.fat_100g * factor,
         )
 
+class LabelDraft(FoodItemBase):
+    """What POST /api/foods/label-scan returns: a food for FoodSheet to show, not saved yet."""
+
+    name: str = ""  # often not on the label; you type it in FoodSheet before saving
+
+
+class LabelReading(BaseModel):
+    """What the AI fills from a label photo: the numbers exactly as printed, not converted.
+
+    The descriptions are part of the schema the model sees, so they work as instructions.
+    """
+
+    readable: bool = Field(
+        description="True only if this is a nutrition facts label and its numbers can be read clearly"
+    )
+    name: str | None = Field(None, description="The product name, only if printed on the label")
+    brand: str | None = Field(None, description="The brand, only if printed on the label")
+    per: Literal["100g", "serving"] | None = Field(
+        None, description="Whether the numbers are per 100 g (or 100 ml) or per serving; prefer 100g if both are shown"
+    )
+    serving_g: float | None = Field(None, description="The serving size in grams (or ml), if printed")
+    kcal: float | None = Field(None, description="Energy in kcal (not kJ), as printed")
+    protein: float | None = Field(None, description="Protein in grams, as printed")
+    carbs: float | None = Field(None, description="Total carbohydrates in grams, as printed")
+    fat: float | None = Field(None, description="Total fat in grams, as printed")
 
 class RecipeComponentIn(BaseModel):
     """One line of a recipe, as the client sends it: a food in grams or servings, or another recipe in portions."""
