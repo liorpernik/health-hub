@@ -1,7 +1,7 @@
 # Health Hub
 
 A personal health web app for daily use on a phone: food logging with macros,
-saved recipes, barcode scanning, and a workout routine with exercise photos and
+saved recipes, barcode scanning, reading nutrition labels from a photo, and a workout routine with exercise photos and
 replacement suggestions.
 
 **Stack:** FastAPI · SQLAlchemy 2.0 · Alembic · PostgreSQL 17 · React + Vite + TypeScript · Docker Compose
@@ -29,6 +29,7 @@ replacement suggestions.
 | Workouts: build a routine (A/B...), sets × rep range, reorder, rename, delete | done |
 | Workout tab: exercises grouped by muscle; exercise sheet with photos, steps, video link, replacement suggestions | done |
 | Exercise picker: search by name and/or browse by muscle | done |
+| Label photo: an AI reads a nutrition label into the "Add a food" form; you check and save | done |
 
 ## Run with Docker (recommended)
 
@@ -90,6 +91,7 @@ In `/docs`, click **Authorize** and log in to try them.
 | POST | `/api/foods/barcode/{barcode}` | – | `FoodItemOut`: yours, else the shared one, else fetched from OpenFoodFacts and saved as shared; 404 unknown, 422 no nutrition facts (`detail.draft` has name, brand, serving), 502 OpenFoodFacts down |
 | GET | `/api/foods/{id}/last-amount` | – | `LogEntryOut` or `null`: your newest log entry of this food (latest day, then latest added), to suggest the same amount |
 | GET | `/api/foods/openfoodfacts?query=` | – | `list[OpenFoodFactsProduct]` (barcode, name, brand): OpenFoodFacts products sold in Israel, at most 20; nothing saved; 502 when it's down or rate-limiting |
+| POST | `/api/foods/label-scan` | form upload `photo` (JPEG/PNG/WebP, at most 5 MB) | `LabelDraft`: the label read by Claude (Haiku), macros per 100 g (per-serving labels converted), name often ""; nothing saved; 415 not a photo, 413 too big, 422 unreadable or impossible numbers, 502 the AI is down |
 | PATCH | `/api/foods/{id}` | `FoodItemUpdate` (only changed fields) | `FoodItemOut`; 404 if missing or not yours |
 | DELETE | `/api/foods/{id}` | – | 204; 409 if a recipe or a logged day uses it |
 | GET | `/api/recipes` | – | `list[RecipeOut]`: your recipes, not deleted |

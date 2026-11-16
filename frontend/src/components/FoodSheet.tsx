@@ -64,13 +64,21 @@ function foodToFormValues(food: Food): FormValues {
   };
 }
 
-// Adding after a barcode scan: start from what OpenFoodFacts knows; the macros stay empty.
+// A missing number (null, or not in the draft at all) is an empty input.
+function numberToInput(value: number | null | undefined): string {
+  return value === null || value === undefined ? "" : String(value);
+}
+
+// Adding from a draft: a barcode scan's has no macros (they stay empty), a label photo's has them.
 function draftToFormValues(draft: FoodDraft): FormValues {
   return {
-    ...EMPTY_FORM_VALUES,
     name: draft.name,
     brand: draft.brand ?? "",
-    serving_g: draft.serving_g === null ? "" : String(draft.serving_g),
+    kcal_100g: numberToInput(draft.kcal_100g),
+    protein_100g: numberToInput(draft.protein_100g),
+    carbs_100g: numberToInput(draft.carbs_100g),
+    fat_100g: numberToInput(draft.fat_100g),
+    serving_g: numberToInput(draft.serving_g),
   };
 }
 
@@ -103,7 +111,8 @@ function changedValuesToJson(current: FormValues, original: FormValues): Partial
 
 // With `food`: edit that food (PATCH). Without: add a new one (POST).
 // `barcode` (adding only): a scanned barcode OpenFoodFacts couldn't give us; saved with the new food,
-// so the next scan finds it. `draft` (adding only): what OpenFoodFacts did know, to start the form with.
+// so the next scan finds it. `draft` (adding only): what OpenFoodFacts did know, or what a label photo
+// says, to start the form with.
 // `onSaved` gets the food as the API returned it, so a caller can use it right away.
 // `onDeleted` is only needed where deleting makes sense (edit mode).
 type Props = {
@@ -254,6 +263,9 @@ export default function FoodSheet({ open, food, barcode, draft, onClose, onSaved
                 ? "OpenFoodFacts has this product without nutrition facts: copy them from the package."
                 : `Barcode ${barcode}: copy the values from the package.`}
             </p>
+          )}
+          {!isEditing && !barcode && draft && (
+            <p className="hint">Read from the label photo: check the numbers against the package before saving.</p>
           )}
 
           <fieldset className="macros">

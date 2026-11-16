@@ -1,6 +1,15 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ApiError, fetchFoods, fetchLastAmount, lookUpBarcode, searchFoods, searchOpenFoodFacts } from "../api";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  ApiError,
+  fetchFoods,
+  fetchLastAmount,
+  lookUpBarcode,
+  scanLabel,
+  searchFoods,
+  searchOpenFoodFacts,
+} from "../api";
 import { formatGrams, formatKcal } from "../format";
+import { shrinkPhoto } from "../photo";
 import type { Food, FoodDraft, OpenFoodFactsProduct } from "../types";
 import BarcodeScanner from "./BarcodeScanner";
 import { EditButton } from "./CardParts";
@@ -21,9 +30,10 @@ type SearchResults = { query: string; foods: Food[] };
 
 // The add/edit food sheet on top of the picker. Adding after a scan carries the barcode,
 // and the draft when OpenFoodFacts knew the product but not its nutrition facts.
+// After a label photo it carries that photo's draft, and `labelScan` numbers it so each photo gets a fresh form.
 type FoodSheetState =
   | { mode: "closed" }
-  | { mode: "add"; barcode?: string; draft?: FoodDraft }
+  | { mode: "add"; barcode?: string; draft?: FoodDraft; labelScan?: number }
   | { mode: "edit"; food: Food };
 
 // Where a barcode lookup is. "missing": OpenFoodFacts can't give us the food, so you can add it yourself.
@@ -40,8 +50,13 @@ type OffSearch =
   | { state: "done"; query: string; products: OpenFoodFactsProduct[] }
   | { state: "failed"; query: string; message: string };
 
+// Where reading a label photo is. Its answer opens the "Add a food" form, so there's no "done" state.
+type LabelStatus = { state: "idle" } | { state: "reading" } | { state: "failed"; message: string };
+
 // A simple barcode drawn inline, like the tab icons.
 const BARCODE_ICON = "M4 6v12M7 6v12M10 6v12M14 6v12M16 6v12M20 6v12";
+// A label: a page with lines of text.
+const LABEL_ICON = "M6 3h12v18H6zM9 8h6M9 12h6M9 16h4";
 
 // Replaces one food in a list by id (after an edit), keeping its place.
 function replaceFood(foods: Food[], saved: Food): Food[] {
@@ -66,6 +81,9 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
   const [scanning, setScanning] = useState(false);
   const [barcodeStatus, setBarcodeStatus] = useState<BarcodeStatus>({ state: "idle" });
   const [offSearch, setOffSearch] = useState<OffSearch>({ state: "idle" });
+  const [labelStatus, setLabelStatus] = useState<LabelStatus>({ state: "idle" });
+  // The hidden file input the label button opens: on a phone it offers the camera or the photo library.
+  const labelInputRef = useRef<HTMLInputElement>(null);
   // Counts suggestions, so a late "last amount" never overwrites what you typed or another food's amount.
   const suggestionCount = useRef(0);
   // Counts lookups, so an answer that arrives after closing the picker (or a newer scan) is ignored.
@@ -164,6 +182,7 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
     setSelected(null);
     setBarcodeStatus({ state: "idle" });
     setOffSearch({ state: "idle" });
+    setLabelStatus({ state: "idle" });
     lookupCount.current++;
     ignoreSuggestion();
     onClose();
@@ -171,6 +190,7 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
 
   function handleBarcode(barcode: string) {
     setScanning(false);
+    setLabelStatus({ state: "idle" });
     setBarcodeStatus({ state: "looking", barcode });
     const lookup = ++lookupCount.current;
     lookUpBarcode(barcode)
@@ -192,6 +212,29 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
           setBarcodeStatus({ state: "failed", message: error.message });
         }
       });
+  }
+
+  // A label photo was taken or chosen: shrink it, have the backend read it, then open the form filled in.
+  // Nothing is saved until you check the numbers and tap "Add food".
+  async function handleLabelPhoto(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = ""; // so choosing the same photo again still counts as a change
+    if (!file) return; // the camera or library was closed without a photo
+
+    setBarcodeStatus({ state: "idle" });
+    setLabelStatus({ state: "reading" });
+    // Shares the lookup counter with barcodes: closing the picker or a newer scan ignores this answer.
+    const lookup = ++lookupCount.current;
+    try {
+      const draft = await scanLabel(await shrinkPhoto(file));
+      if (lookup !== lookupCount.current) return;
+      setLabelStatus({ state: "idle" });
+      setFoodSheet({ mode: "add", draft, labelScan: lookup });
+    } catch (error) {
+      if (lookup !== lookupCount.current) return;
+      // e.g. 422: "The label is unreadable or isn't a nutrition label"
+      setLabelStatus({ state: "failed", message: error instanceof Error ? error.message : "Could not read the label" });
+    }
   }
 
   // Only on a tap: OpenFoodFacts allows few searches a minute.
@@ -239,6 +282,7 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
   const editingFood = foodSheet.mode === "edit" ? foodSheet.food : undefined;
   const addingBarcode = foodSheet.mode === "add" ? foodSheet.barcode : undefined;
   const addingDraft = foodSheet.mode === "add" ? foodSheet.draft : undefined;
+  const addingLabelScan = foodSheet.mode === "add" ? foodSheet.labelScan : undefined;
   // The OpenFoodFacts search for what's in the box now; an older one is hidden, and the button comes back.
   const currentOffSearch = offSearch.state !== "idle" && offSearch.query === trimmedQuery ? offSearch : null;
 
@@ -335,7 +379,26 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
                     <path d={BARCODE_ICON} />
                   </svg>
                 </button>
+                <button
+                  type="button"
+                  className="scan-button"
+                  onClick={() => labelInputRef.current?.click()}
+                  disabled={labelStatus.state === "reading"}
+                  aria-label="Photograph a nutrition label"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={LABEL_ICON} />
+                  </svg>
+                </button>
+                <input ref={labelInputRef} type="file" accept="image/*" hidden onChange={handleLabelPhoto} />
               </div>
+
+              {labelStatus.state === "reading" && <p className="hint">Reading the label…</p>}
+              {labelStatus.state === "failed" && (
+                <p className="errors" role="alert">
+                  {labelStatus.message}
+                </p>
+              )}
 
               {searchError && (
                 <p className="errors" role="alert">
@@ -443,7 +506,7 @@ export default function FoodPicker({ open, onClose, onPick }: Props) {
       {/* Outside the picker's <dialog>, so its clicks don't count as clicks on the picker's backdrop. */}
       <FoodSheet
         // A new key gives a fresh sheet, so the form starts from the right food (or empty).
-        key={editingFood ? `edit-${editingFood.id}` : `add-${addingBarcode ?? ""}`}
+        key={editingFood ? `edit-${editingFood.id}` : `add-${addingBarcode ?? ""}-${addingLabelScan ?? ""}`}
         open={foodSheet.mode !== "closed"}
         food={editingFood}
         barcode={addingBarcode}

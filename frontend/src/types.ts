@@ -18,8 +18,18 @@ export type Food = {
 // Matches OpenFoodFactsProduct: a search result, not saved until picked.
 export type OpenFoodFactsProduct = { barcode: string; name: string; brand: string | null };
 
-// What OpenFoodFacts knows about a product without nutrition facts (the 422 from a barcode lookup).
-export type FoodDraft = { name: string; brand: string | null; serving_g: number | null };
+// A food to start the "Add a food" form with; not saved. Two places send one:
+// - a barcode lookup's 422: what OpenFoodFacts knows about a product without nutrition facts (no macros);
+// - a label photo (LabelDraft): the macros per 100 g too, and often no name ("").
+export type FoodDraft = {
+  name: string;
+  brand: string | null;
+  serving_g: number | null;
+  kcal_100g?: number;
+  protein_100g?: number;
+  carbs_100g?: number;
+  fat_100g?: number;
+};
 
 // Matches RecipeComponentOut: a food in grams or servings, or another recipe in portions.
 export type RecipeComponent = {

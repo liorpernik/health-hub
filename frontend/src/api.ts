@@ -4,6 +4,7 @@ import type {
   Exercise,
   FieldError,
   Food,
+  FoodDraft,
   LogEntry,
   LogEntryChanges,
   LogEntryInput,
@@ -179,6 +180,15 @@ export function searchFoods(query: string): Promise<Food[]> {
 // 422: it has no nutrition facts, and the error's detail.draft has what it does know (a FoodDraft).
 export function lookUpBarcode(barcode: string): Promise<Food> {
   return request(`/api/foods/barcode/${barcode}`, { method: "POST" });
+}
+
+// Reads a photo of a nutrition label into a draft with the macros per 100 g; nothing is saved.
+// Sent as a form upload (multipart), not JSON: the browser sets that Content-Type itself for FormData.
+// 422: the label couldn't be read, try another photo; 502: the label reader is down; 413/415: too big, or not a photo.
+export function scanLabel(photo: Blob): Promise<FoodDraft> {
+  const body = new FormData();
+  body.append("photo", photo, "label.jpg");
+  return request("/api/foods/label-scan", { method: "POST", body });
 }
 
 // Products sold in Israel whose name matches, straight from OpenFoodFacts; nothing is saved.
