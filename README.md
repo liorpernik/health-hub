@@ -65,17 +65,16 @@ database volume, and all data with it.
 
 ## API
 
-Every endpoint except `hello`, `register` and `token` needs the header
+Every endpoint except `register` and `token` needs the header
 `Authorization: Bearer <access_token>`; without a valid one it returns 401.
 In `/docs`, click **Authorize** and log in to try them.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/api/hello` | – | `{"message": ...}` |
 | POST | `/api/auth/register` | `UserCreate` (email, username, password) | `UserOut`, 201; 409 if the email or username is taken |
 | POST | `/api/auth/token` | form: `username` (username or email), `password` | `{"access_token", "token_type": "bearer"}`; 401 if wrong |
 | GET | `/api/auth/me` | – | `UserOut`: who you are, targets (`kcal_target` calculated as protein×4 + carbs×4 + fat×9), height, units |
-| PATCH | `/api/auth/me` | `ProfileUpdate` (macro targets, height, units, email; `null` clears a target or height; the username is fixed) | `UserOut`; 409 if the email is taken |
+| PATCH | `/api/auth/me` | `ProfileUpdate` (macro targets, height, units, email; targets can be changed but not cleared; `null` clears the height; the username is fixed) | `UserOut`; 409 if the email is taken |
 | POST | `/api/auth/password` | `PasswordChange` (current + new password) | 204; 403 if the current password is wrong |
 | GET | `/api/weight` | – | `list[WeightEntryOut]`: your weight history, newest first |
 | PUT | `/api/weight` | `WeightEntryIn` (day, weight_kg) | `WeightEntryOut`; one per day, so the same day replaces it |

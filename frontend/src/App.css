@@ -25,19 +25,6 @@ main.login .page-header {
 
 /* Header */
 
-.account-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-/* Two classes, so it wins over .link-button's top margin further down. */
-.link-button.account-button {
-  margin: 0;
-  padding: 4px 0;
-  font-size: 0.85rem;
-}
-
 .page-header {
   margin-bottom: 20px;
 }
@@ -815,11 +802,6 @@ textarea::placeholder {
   margin-bottom: 20px;
 }
 
-.targets-button {
-  align-self: flex-end; /* under the rings, on the right */
-  margin-top: 8px;
-}
-
 /* Rings: the day against your targets */
 
 .day-rings {
@@ -975,30 +957,6 @@ textarea::placeholder {
 }
 
 /* Meal cards */
-
-.meal-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-
-.meal-header h2 {
-  margin: 0;
-  font-size: 1.05rem;
-  color: var(--text-strong);
-}
-
-.meal-kcal {
-  font-weight: 800;
-  color: var(--kcal);
-  font-variant-numeric: tabular-nums;
-}
-
-.meal-macros {
-  margin: 2px 0 0;
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
-}
 
 .meal-card .entries {
   margin-top: 8px;

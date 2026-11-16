@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { apiFetch, deleteFood } from "../api";
+import { ApiError, createFood, deleteFood, updateFood } from "../api";
 import type { FieldError, Food, FoodDraft } from "../types";
 
 // The text inside each input. Inputs always hold text, even number inputs,
@@ -171,35 +171,22 @@ export default function FoodSheet({ open, food, barcode, draft, onClose, onSaved
     setSaving(true);
     setErrors([]);
     try {
-      // apiFetch, not fetch: it adds the login token.
-      const response = await apiFetch(isEditing ? `/api/foods/${food.id}` : "/api/foods", {
-        method: isEditing ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(requestBody),
-      });
-      if (response.status === 422) {
-        const errorBody: { detail: FieldError[] } = await response.json();
-        setErrors(
-          errorBody.detail.map((error) => {
-            const field = String(error.loc.at(-1));
-            return `${FIELD_LABELS[field] ?? field}: ${error.msg}`;
-          }),
-        );
-        return;
-      }
-      if (response.status === 404) {
-        setErrors(["This food can't be edited (not found, or not yours)"]);
-        return;
-      }
-      if (!response.ok) {
-        setErrors([`Could not save (${response.status})`]);
-        return;
-      }
-      const savedFood: Food = await response.json();
+      const savedFood = isEditing ? await updateFood(food.id, requestBody) : await createFood(requestBody);
       if (!isEditing) setFormValues(EMPTY_FORM_VALUES);
       onSaved(savedFood);
-    } catch {
-      setErrors(["Could not reach the server"]);
+    } catch (error) {
+      if (error instanceof ApiError && Array.isArray(error.detail)) {
+        // FastAPI's 422: one message per bad field, with the form's label instead of the field name.
+        setErrors(
+          (error.detail as FieldError[]).map((fieldError) => {
+            const field = String(fieldError.loc.at(-1));
+            return `${FIELD_LABELS[field] ?? field}: ${fieldError.msg}`;
+          }),
+        );
+      } else {
+        // Our own messages (e.g. 409 "This food is used in servings…"), or no answer at all.
+        setErrors([error instanceof ApiError ? error.message : "Could not reach the server"]);
+      }
     } finally {
       setSaving(false);
     }

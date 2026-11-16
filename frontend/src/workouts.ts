@@ -21,7 +21,7 @@ const MUSCLE_GROUPS: Record<string, string> = {
   abdominals: "Core",
 };
 
-export function muscleGroup(muscle: string): string {
+function muscleGroup(muscle: string): string {
   return MUSCLE_GROUPS[muscle] ?? "Other";
 }
 

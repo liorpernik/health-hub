@@ -7,7 +7,7 @@ const RINGS = [
 ] as const;
 
 // Three rings inside each other (protein outside, fat inside), each filled to eaten / target.
-export function DayRingsMini({ summary, targets, size }: { summary?: DaySummary; targets: MacroTargets; size: number }) {
+function DayRingsMini({ summary, targets, size }: { summary?: DaySummary; targets: MacroTargets; size: number }) {
   const thickness = size / 9;
   return (
     <svg className="mini-rings" viewBox={`0 0 ${size} ${size}`} width={size} height={size} aria-hidden="true">

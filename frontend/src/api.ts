@@ -69,7 +69,7 @@ export function setLoggedOutHandler(handler: () => void) {
 
 // fetch, plus "Authorization: Bearer <token>" when logged in.
 // A 401 on a request that sent a token means the login expired or is invalid.
-export async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const token = getToken();
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -125,7 +125,7 @@ export function fetchMe(): Promise<User> {
   return request("/api/auth/me");
 }
 
-// Change targets, height, units, email or username; null clears a target or the height.
+// Change targets, height, units or email; null clears the height (targets can't be cleared).
 export function updateProfile(changes: ProfileChanges): Promise<User> {
   return request("/api/auth/me", { method: "PATCH", body: JSON.stringify(changes) });
 }
@@ -160,6 +160,16 @@ export function fetchFoods(): Promise<Food[]> {
   return request("/api/foods");
 }
 
+// A new manual food (yours only). 422: the error's detail is a FieldError list, one per bad field.
+export function createFood(food: Record<string, unknown>): Promise<Food> {
+  return request("/api/foods", { method: "POST", body: JSON.stringify(food) });
+}
+
+// Only the fields sent change. 404: not your own food; 409: a serving size that's in use can't be cleared.
+export function updateFood(id: number, changes: Record<string, unknown>): Promise<Food> {
+  return request(`/api/foods/${id}`, { method: "PATCH", body: JSON.stringify(changes) });
+}
+
 // Your newest log entry of this food, to suggest the same amount again; null if you never logged it.
 export function fetchLastAmount(foodId: number): Promise<LogEntry | null> {
   return request(`/api/foods/${foodId}/last-amount`);
@@ -170,7 +180,7 @@ export function deleteFood(id: number): Promise<void> {
   return request(`/api/foods/${id}`, { method: "DELETE" });
 }
 
-// Your foods plus shared ones whose name contains `query` (at most 20).
+// Your foods plus shared ones whose name has every word of `query` (at most 50, your own first).
 export function searchFoods(query: string): Promise<Food[]> {
   return request(`/api/foods/search?${new URLSearchParams({ query })}`);
 }

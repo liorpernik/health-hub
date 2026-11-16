@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, HTTPException, Path, Query, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import ValidationError
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from ai import AiDep
@@ -59,18 +59,21 @@ from schemas import (
     WorkoutUpdate,
     check_quantity,
 )
+
 app = FastAPI()
 SessionDep = Annotated[Session, Depends(get_db)]
-
-
-@app.get("/api/hello")
-def hello():
-    return {"message": "Hello from Health Hub!"}
-
-
 CurrentUserId = Annotated[int, Depends(get_current_user_id)]
 
+
 # ---------- Foods ----------
+
+
+def get_own_food(db: Session, user_id: int, food_id: int) -> FoodItem:
+    """The caller's own manual food, or 404. Shared foods can be used but not changed."""
+    food_item = db.get(FoodItem, food_id)
+    if food_item is None or food_item.user_id != user_id:
+        raise HTTPException(status_code=404, detail="Food not found")
+    return food_item
 
 
 @app.post("/api/foods", response_model=FoodItemOut, status_code=201)
@@ -112,8 +115,12 @@ def search_food_items(query: Annotated[str, Query(pattern=r"\S")], db: SessionDe
 
 # Declared before /api/foods/{food_id}: FastAPI tries routes in order, and "openfoodfacts" would
 # otherwise be read as a food_id (and rejected with 422 because it isn't a number).
-@app.get("/api/foods/openfoodfacts", response_model=list[OpenFoodFactsProduct])
-def search_openfoodfacts(query: Annotated[str, Query(pattern=r"\S")], user_id: CurrentUserId):
+@app.get(
+    "/api/foods/openfoodfacts",
+    response_model=list[OpenFoodFactsProduct],
+    dependencies=[Depends(get_current_user_id)],
+)
+def search_openfoodfacts(query: Annotated[str, Query(pattern=r"\S")]):
     """Products sold in Israel whose name matches. Nothing is saved until you pick one."""
     try:
         products = search_products(query)
@@ -125,17 +132,12 @@ def search_openfoodfacts(query: Annotated[str, Query(pattern=r"\S")], user_id: C
 
 @app.get("/api/foods/{food_id}", response_model=FoodItemOut)
 def get_food_item(food_id: int, db: SessionDep, user_id: CurrentUserId):
-    food_item = db.get(FoodItem, food_id)
-    if food_item is None or food_item.user_id != user_id:
-        raise HTTPException(status_code=404, detail="Food not found")
-    return food_item
+    return get_own_food(db, user_id, food_id)
 
 
 @app.patch("/api/foods/{food_id}", response_model=FoodItemOut)
 def update_food_item(food_id: int, changes: FoodItemUpdate, db: SessionDep, user_id: CurrentUserId):
-    food_item = db.get(FoodItem, food_id)
-    if food_item is None or food_item.user_id != user_id:  # only your own manual foods
-        raise HTTPException(status_code=404, detail="Food not found")
+    food_item = get_own_food(db, user_id, food_id)
 
     updates = changes.model_dump(exclude_unset=True)
     # Lines stored as "3 servings" need serving_g to be calculated, so it can't be cleared while used.
@@ -156,9 +158,7 @@ def update_food_item(food_id: int, changes: FoodItemUpdate, db: SessionDep, user
 
 @app.delete("/api/foods/{food_id}", status_code=204)
 def delete_food_item(food_id: int, db: SessionDep, user_id: CurrentUserId):
-    food_item = db.get(FoodItem, food_id)
-    if food_item is None or food_item.user_id != user_id:
-        raise HTTPException(status_code=404, detail="Food not found")
+    food_item = get_own_food(db, user_id, food_id)
 
     # Deleting a food that recipes or past logs point at would break them, so refuse.
     used_in_recipe = db.scalar(select(exists().where(RecipeComponent.food_item_id == food_item.id)))
@@ -397,7 +397,7 @@ def update_profile(changes: ProfileUpdate, db: SessionDep, user_id: CurrentUserI
     ):
         raise HTTPException(409, "Email already registered")
 
-    # Only what was sent; null clears a target or the height.
+    # Only what was sent; null clears the height (ProfileUpdate rejects null for the rest).
     for field, value in updates.items():
         setattr(user, field, value)
     db.commit()
@@ -554,7 +554,7 @@ def delete_log_entry(entry_id: int, db: SessionDep, user_id: CurrentUserId):
 # ---------- Exercises and workouts ----------
 
 
-def fetch_workout(db: Session, user_id: int, workout_id: int) -> Workout:
+def get_own_workout(db: Session, user_id: int, workout_id: int) -> Workout:
     """The caller's workout, or 404."""
     workout = db.get(Workout, workout_id)
     if workout is None or workout.user_id != user_id:
@@ -588,6 +588,7 @@ def to_lines(lines: list[WorkoutExerciseIn]) -> list[WorkoutExercise]:
     """The workout's rows, numbered 1..n in the order the client sent them."""
     return [WorkoutExercise(**line.model_dump(), position=position) for position, line in enumerate(lines, start=1)]
 
+
 @app.get("/api/exercises/search", response_model=list[ExerciseOut],dependencies=[Depends(get_current_user_id)])
 def search_exercises(
     db: SessionDep, query: Annotated[str | None, Query(pattern=r"\S")] = None, muscle: Muscle | None = None
@@ -619,6 +620,7 @@ def search_exercises(
     stmt = stmt.order_by(Exercise.name).limit(50)
     return db.scalars(stmt).all()
 
+
 @app.get("/api/exercises/{exercise_id}", response_model=ExerciseOut, dependencies=[Depends(get_current_user_id)])
 def get_exercise(exercise_id: int, db: SessionDep):
     exercise = db.get(Exercise, exercise_id)
@@ -627,9 +629,29 @@ def get_exercise(exercise_id: int, db: SessionDep):
     return exercise
 
 
+@app.get(
+    "/api/exercises/{exercise_id}/replacements",
+    response_model=list[ExerciseOut],
+    dependencies=[Depends(get_current_user_id)],
+)
+def get_replacement_exercises(exercise_id: int, db: SessionDep):
+    exercise = get_exercise(exercise_id, db)
+    stmt = (
+        select(Exercise)
+        .where(Exercise.muscle == exercise.muscle, Exercise.category == exercise.category, Exercise.id != exercise.id)
+        .order_by(
+            (Exercise.mechanic == exercise.mechanic).desc().nulls_last(),
+            Exercise.secondary_muscles.overlap(exercise.secondary_muscles).desc(),
+            Exercise.name.asc(),
+        )
+        .limit(15)
+    )
+    return db.scalars(stmt).all()
+
+
 @app.get("/api/workouts/{workout_id}", response_model=WorkoutOut)
 def get_workout(workout_id: int, db: SessionDep, user_id: CurrentUserId):
-    return fetch_workout(db, user_id, workout_id)
+    return get_own_workout(db, user_id, workout_id)
 
 
 @app.post("/api/workouts", response_model=WorkoutOut, status_code=201)
@@ -657,14 +679,14 @@ def list_workouts(db: SessionDep, user_id: CurrentUserId):
 @app.delete("/api/workouts/{workout_id}", status_code=204)
 def delete_workout(workout_id: int, db: SessionDep, user_id: CurrentUserId):
     # Its lines are deleted with it (delete-orphan in the model, ON DELETE CASCADE in the database).
-    workout = fetch_workout(db, user_id, workout_id)
+    workout = get_own_workout(db, user_id, workout_id)
     db.delete(workout)
     db.commit()
 
 
 @app.patch("/api/workouts/{workout_id}", response_model=WorkoutOut)
 def update_workout(workout_id: int, changes: WorkoutUpdate, db: SessionDep, user_id: CurrentUserId):
-    workout = fetch_workout(db, user_id, workout_id)
+    workout = get_own_workout(db, user_id, workout_id)
     if changes.name is not None:
         check_name_free(db, user_id, changes.name, workout.id)
         workout.name = changes.name
@@ -675,31 +697,7 @@ def update_workout(workout_id: int, changes: WorkoutUpdate, db: SessionDep, user
     db.commit()
     return workout
 
-
-@app.get(
-    "/api/exercises/{exercise_id}/replacements",
-    response_model=list[ExerciseOut],
-    dependencies=[Depends(get_current_user_id)],
-)
-def get_replacement_exercises(exercise_id: int, db: SessionDep):
-    exercise = db.get(Exercise, exercise_id)
-    if exercise is None:
-        raise HTTPException(status_code=404, detail="Exercise not found")
-
-    stmt = (
-        select(Exercise)
-        .where(
-            and_(Exercise.muscle == exercise.muscle, Exercise.category == exercise.category, Exercise.id != exercise.id)
-        )
-        .order_by(
-            (Exercise.mechanic == exercise.mechanic).desc().nulls_last(),
-            Exercise.secondary_muscles.overlap(exercise.secondary_muscles).desc(),
-            Exercise.name.asc(),
-        )
-        .limit(15)
-    )
-    return db.scalars(stmt).all()
-
+# ---------- Label scan ----------
 
 
 LABEL_PHOTO_TYPES = ("image/jpeg", "image/png", "image/webp")
