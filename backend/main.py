@@ -59,6 +59,7 @@ from schemas import (
     WorkoutUpdate,
     check_quantity,
 )
+from services import check_food, get_day, get_recipes, search_foods
 
 app = FastAPI()
 SessionDep = Annotated[Session, Depends(get_db)]
@@ -93,24 +94,7 @@ def list_food_items(db: SessionDep, user_id: CurrentUserId):
 
 @app.get("/api/foods/search", response_model=list[FoodItemOut])
 def search_food_items(query: Annotated[str, Query(pattern=r"\S")], db: SessionDep, user_id: CurrentUserId):
-    # Every word must appear somewhere in the name, in any order:
-    words = query.split()
-    word_matches = [FoodItem.name.ilike(f"%{word}%") for word in words]
-    stmt = (
-        select(FoodItem)
-        .where(
-            or_(FoodItem.user_id == user_id, FoodItem.user_id.is_(None)),  # yours or shared
-            *word_matches,
-        )
-        .order_by(
-            FoodItem.user_id.is_(None),  # your own foods first (False sorts before True)
-            FoodItem.name.ilike(f"{words[0]}%").desc(),  # then names that start with the first word
-            func.length(FoodItem.name),  # then shorter names: the plain food before its variants
-            FoodItem.name,  # then alphabetical, so equal results keep a stable order
-        )
-        .limit(50)
-    )
-    return db.scalars(stmt).all()
+    return search_foods(db, user_id, query)
 
 
 # Declared before /api/foods/{food_id}: FastAPI tries routes in order, and "openfoodfacts" would
@@ -229,18 +213,6 @@ def get_own_recipe(db: Session, user_id: int, recipe_id: int) -> Recipe:
     return recipe
 
 
-def check_food(db: Session, user_id: int, food_id: int, servings) -> FoodItem:
-    """The food, if you may use it (recipe lines, log entries); otherwise 422."""
-    food = db.get(FoodItem, food_id)
-    # Yours or shared (user_id None); someone else's looks the same as missing.
-    if food is None or food.user_id not in (user_id, None):
-        raise HTTPException(status_code=422, detail=f"Food {food_id} not found")
-    # "3 eggs" means 3 × serving_g, so the food must have a serving size.
-    if servings is not None and food.serving_g is None:
-        raise HTTPException(status_code=422, detail=f"'{food.name}' has no serving size; use grams")
-    return food
-
-
 def check_recipe(db: Session, user_id: int, recipe_id: int) -> Recipe:
     """The recipe, if you may use it in something new (recipe lines, log entries); otherwise 422."""
     recipe = db.get(Recipe, recipe_id)
@@ -290,8 +262,7 @@ def check_components(
 
 @app.get("/api/recipes", response_model=list[RecipeOut])
 def list_recipes(db: SessionDep, user_id: CurrentUserId):
-    stmt = select(Recipe).where(Recipe.user_id == user_id, Recipe.archived_at.is_(None)).order_by(Recipe.name.asc())
-    return db.scalars(stmt).all()
+    return get_recipes(db, user_id)
 
 
 @app.get("/api/recipes/{recipe_id}", response_model=RecipeOut)
@@ -477,12 +448,7 @@ def create_log_entry(entry: LogEntryIn, db: SessionDep, user_id: CurrentUserId):
 @app.get("/api/log", response_model=DayLog)
 def get_day_log(day: date, db: SessionDep, user_id: CurrentUserId):
     # `day: date` makes FastAPI read ?day=2026-10-31 from the URL (422 if it isn't a date).
-    stmt = (
-        select(LogEntry)
-        .where(LogEntry.user_id == user_id, LogEntry.day == day)
-        .order_by(LogEntry.id)  # the order they were added
-    )
-    return DayLog(day=day, entries=db.scalars(stmt).all())
+    return get_day(db, user_id, day)
 
 
 # At most about two months per request, so one call can't load years of entries.
@@ -589,7 +555,7 @@ def to_lines(lines: list[WorkoutExerciseIn]) -> list[WorkoutExercise]:
     return [WorkoutExercise(**line.model_dump(), position=position) for position, line in enumerate(lines, start=1)]
 
 
-@app.get("/api/exercises/search", response_model=list[ExerciseOut],dependencies=[Depends(get_current_user_id)])
+@app.get("/api/exercises/search", response_model=list[ExerciseOut], dependencies=[Depends(get_current_user_id)])
 def search_exercises(
     db: SessionDep, query: Annotated[str | None, Query(pattern=r"\S")] = None, muscle: Muscle | None = None
 ):
@@ -697,6 +663,7 @@ def update_workout(workout_id: int, changes: WorkoutUpdate, db: SessionDep, user
     db.commit()
     return workout
 
+
 # ---------- Label scan ----------
 
 
@@ -768,4 +735,6 @@ def scan_label(photo: UploadFile, client: AiDep):
         )
     except ValidationError:
         # a misread, not real food data
-        raise HTTPException(status_code=422, detail="The numbers read from the label don't look right, try another photo")
+        raise HTTPException(
+            status_code=422, detail="The numbers read from the label don't look right, try another photo"
+        )
