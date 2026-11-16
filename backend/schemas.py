@@ -44,25 +44,22 @@ class UserOut(UserBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    # Daily targets in grams; None means "not set".
-    protein_target: int | None
-    carbs_target: int | None
-    fat_target: int | None
+    # Daily targets in grams; always set (new accounts start with defaults).
+    protein_target: int
+    carbs_target: int
+    fat_target: int
     height_cm: JsonDecimal | None
     units: Units
 
     @computed_field
     @property
-    def kcal_target(self) -> int | None:
-        """Calculated, never typed in: protein and carbs have 4 kcal per gram, fat has 9.
-        Only when all three are set; part of them would give a misleadingly low target."""
-        if self.protein_target is None or self.carbs_target is None or self.fat_target is None:
-            return None
+    def kcal_target(self) -> int:
+        """Calculated, never typed in: protein and carbs have 4 kcal per gram, fat has 9."""
         return self.protein_target * 4 + self.carbs_target * 4 + self.fat_target * 9
 
 
 class ProfileUpdate(BaseModel):
-    """PATCH /api/auth/me: change any of these. null clears a target or the height.
+    """PATCH /api/auth/me: change any of these. null clears the height; targets can only be changed.
     The kcal target can't be sent: it's calculated (unknown fields are a 422, so it isn't silently ignored)."""
 
     model_config = ConfigDict(extra="forbid")
@@ -81,7 +78,7 @@ class ProfileUpdate(BaseModel):
     def email_lowercase(cls, value: str | None) -> str | None:
         return value.lower() if value is not None else None
 
-    @field_validator("email", "units")
+    @field_validator("email", "units", "protein_target", "carbs_target", "fat_target")
     @classmethod
     def not_null(cls, value):
         # Leaving one out means "don't change it"; these can't be cleared.

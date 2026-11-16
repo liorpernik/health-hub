@@ -84,7 +84,6 @@ export default function TodayPage() {
   const shown = dayLog?.day === day ? dayLog : null;
   const slotEntries = shown?.entries.filter((entry) => entry.slot === slot) ?? [];
   const slotLabel = SLOTS.find((option) => option.key === slot)?.label ?? "";
-  const hasTargets = user.protein_target !== null || user.carbs_target !== null || user.fat_target !== null;
 
   return (
     <>
@@ -121,11 +120,6 @@ export default function TodayPage() {
       {/* The whole day, as calculated by the backend, against your targets. */}
       <section className="day-total" aria-label="Day total">
         {shown ? <DayRings total={shown.total} targets={user} /> : <p className="hint">Loading…</p>}
-        {!hasTargets && (
-          <Link to="/settings" className="set-targets">
-            Set daily targets
-          </Link>
-        )}
       </section>
 
       {/* The four meals; only the selected one's entries are shown below. */}

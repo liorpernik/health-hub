@@ -173,9 +173,9 @@ function TargetsCard({ user, setUser }: { user: User; setUser: SetUser }) {
 
   function startEditing() {
     setValues({
-      protein_target: user.protein_target?.toString() ?? "",
-      carbs_target: user.carbs_target?.toString() ?? "",
-      fat_target: user.fat_target?.toString() ?? "",
+      protein_target: String(user.protein_target),
+      carbs_target: String(user.carbs_target),
+      fat_target: String(user.fat_target),
     });
     setEditing(true);
   }
@@ -185,9 +185,10 @@ function TargetsCard({ user, setUser }: { user: User; setUser: SetUser }) {
     const saved = await run(async () =>
       setUser(
         await updateProfile({
-          protein_target: inputToNumber(values.protein_target),
-          carbs_target: inputToNumber(values.carbs_target),
-          fat_target: inputToNumber(values.fat_target),
+          // The inputs are required, so none of them is empty here.
+          protein_target: Number(values.protein_target),
+          carbs_target: Number(values.carbs_target),
+          fat_target: Number(values.fat_target),
         }),
       ),
     );
@@ -204,7 +205,7 @@ function TargetsCard({ user, setUser }: { user: User; setUser: SetUser }) {
       {editing ? (
         <form onSubmit={handleSubmit}>
           <fieldset className="macros three">
-            <legend>Grams per day · empty for none</legend>
+            <legend>Grams per day</legend>
             {MACRO_TARGETS.map((target) => (
               <label className="field" key={target.key}>
                 <span className="field-label">
@@ -217,6 +218,7 @@ function TargetsCard({ user, setUser }: { user: User; setUser: SetUser }) {
                   step="1"
                   min="0"
                   max="1000"
+                  required
                   value={values[target.key]}
                   onChange={(event) => setValues((current) => ({ ...current, [target.key]: event.target.value }))}
                   placeholder="–"
@@ -237,7 +239,7 @@ function TargetsCard({ user, setUser }: { user: User; setUser: SetUser }) {
                   <span className={`dot ${target.tone}`} />
                   {target.label}
                 </span>
-                <strong>{user[target.key] !== null ? `${user[target.key]} g` : "–"}</strong>
+                <strong>{user[target.key]} g</strong>
               </li>
             ))}
           </ul>

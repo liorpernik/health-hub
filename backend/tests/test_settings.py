@@ -16,11 +16,11 @@ def patch_me(client, changes):
 # ---------- targets, with the kcal target calculated ----------
 
 
-def test_new_account_has_no_targets(client):
-    # Purpose: targets start empty ("not set"), not as zeros, so no kcal target either.
+def test_new_account_has_default_targets(client):
+    # Purpose: a new account starts with the database defaults (150/200/70 g), so it has a kcal target right away.
     body = me(client)
 
-    assert (body["protein_target"], body["carbs_target"], body["fat_target"], body["kcal_target"]) == (None, None, None, None)
+    assert (body["protein_target"], body["carbs_target"], body["fat_target"], body["kcal_target"]) == (150, 200, 70, 2030)
 
 
 def test_kcal_target_is_calculated(client):
@@ -29,13 +29,6 @@ def test_kcal_target_is_calculated(client):
 
     assert body["kcal_target"] == 2030
     assert me(client)["kcal_target"] == 2030
-
-
-def test_kcal_target_needs_all_three_macros(client):
-    # Purpose: with a macro target missing, a kcal target would be misleadingly low, so there is none.
-    body = patch_me(client, {"protein_target": 150, "carbs_target": 200}).json()
-
-    assert body["kcal_target"] is None
 
 
 def test_kcal_target_follows_the_macros(client):
@@ -59,14 +52,11 @@ def test_patch_changes_only_what_was_sent(client):
     assert (body["protein_target"], body["fat_target"], body["height_cm"]) == (150, 70, 180)
 
 
-def test_clear_a_target(client):
-    # Purpose: sending null removes a target (and with it the kcal target).
-    patch_me(client, {"protein_target": 150, "carbs_target": 200, "fat_target": 70})
-
-    body = patch_me(client, {"fat_target": None}).json()
-
-    assert body["fat_target"] is None
-    assert body["kcal_target"] is None
+@pytest.mark.parametrize("target", ["protein_target", "carbs_target", "fat_target"])
+def test_target_cant_be_cleared(client, target):
+    # Purpose: targets are always set; null is a 422 and the saved value stays.
+    assert patch_me(client, {target: None}).status_code == 422
+    assert me(client)[target] is not None
 
 
 @pytest.mark.parametrize(

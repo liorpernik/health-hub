@@ -63,10 +63,9 @@ export default function ProgressPage() {
 
   const rangeDays = RANGE_DAYS[range];
   const chartEntries = rangeDays === null ? weights : weights.filter((entry) => entry.day >= addDays(today, -rangeDays));
-  const isCurrentMonth = month.year === new Date().getFullYear() && month.month === new Date().getMonth();
+  const isCurrentMonth = toDay(new Date(month.year, month.month, 1)).slice(0, 7) === today.slice(0, 7); // "YYYY-MM"
   const monthName = new Date(month.year, month.month, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
   const selectedSummary = summaries.find((summary) => summary.day === selected);
-  const hasTargets = user.protein_target !== null || user.carbs_target !== null || user.fat_target !== null;
   const unit = weightUnit(user.units);
 
   return (
@@ -139,12 +138,6 @@ export default function ProgressPage() {
           </button>
         </div>
 
-        {!hasTargets && (
-          <p className="hint">
-            The rings fill toward your daily targets. <Link to="/settings">Set targets</Link>
-          </p>
-        )}
-
         <MonthCalendar
           year={month.year}
           month={month.month}
@@ -169,11 +162,10 @@ export default function ProgressPage() {
             </div>
             {selectedSummary ? (
               <p className="day-detail-numbers">
-                {formatKcal(selectedSummary.total.kcal)}
-                {user.kcal_target !== null && ` / ${user.kcal_target}`} kcal · P {formatGrams(selectedSummary.total.protein)}
-                {user.protein_target !== null && `/${user.protein_target}`} · C {formatGrams(selectedSummary.total.carbs)}
-                {user.carbs_target !== null && `/${user.carbs_target}`} · F {formatGrams(selectedSummary.total.fat)}
-                {user.fat_target !== null && `/${user.fat_target}`} g
+                {formatKcal(selectedSummary.total.kcal)} / {user.kcal_target} kcal · P{" "}
+                {formatGrams(selectedSummary.total.protein)}/{user.protein_target} · C{" "}
+                {formatGrams(selectedSummary.total.carbs)}/{user.carbs_target} · F {formatGrams(selectedSummary.total.fat)}/
+                {user.fat_target} g
               </p>
             ) : (
               <p className="hint">Nothing logged.</p>

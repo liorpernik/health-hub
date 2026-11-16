@@ -105,15 +105,15 @@ export type LogEntryInput = { day: string; slot: Slot } & (
 // What PATCH takes (LogEntryUpdate): move it, and/or change the amount.
 export type LogEntryChanges = { slot?: Slot; amount_g?: number; servings?: number };
 
-// Daily targets in grams; null means "not set".
+// Daily targets in grams; always set (new accounts start with defaults).
 export type MacroTargets = {
-  protein_target: number | null;
-  carbs_target: number | null;
-  fat_target: number | null;
+  protein_target: number;
+  carbs_target: number;
+  fat_target: number;
 };
 
 // The macro targets plus the kcal target the backend calculates from them (read-only).
-export type Targets = MacroTargets & { kcal_target: number | null };
+export type Targets = MacroTargets & { kcal_target: number };
 
 export type Units = "metric" | "imperial";
 

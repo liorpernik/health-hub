@@ -3,9 +3,9 @@ CREATE TABLE app_user (            -- "user" is a reserved word in Postgres
   email         TEXT NOT NULL UNIQUE,
   username      TEXT NOT NULL UNIQUE CHECK (username ~ '^[a-z0-9._]{3,30}$'), -- log in with this or the email
   password_hash TEXT NOT NULL,
-  protein_target INTEGER,           -- daily targets in grams; the kcal target is calculated
-  carbs_target  INTEGER,            --   from them (protein×4 + carbs×4 + fat×9), never stored
-  fat_target    INTEGER,
+  protein_target INTEGER NOT NULL DEFAULT 150, -- daily targets in grams; the kcal target is calculated
+  carbs_target  INTEGER NOT NULL DEFAULT 200,  --   from them (protein×4 + carbs×4 + fat×9), never stored
+  fat_target    INTEGER NOT NULL DEFAULT 70,   --   defaults = 2030 kcal; always set, only changed
   height_cm     NUMERIC(5, 1) CHECK (height_cm > 0 AND height_cm <= 300),
   units         TEXT NOT NULL DEFAULT 'metric' CHECK (units IN ('metric', 'imperial')), -- display only
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()

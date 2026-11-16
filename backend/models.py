@@ -80,9 +80,10 @@ class AppUser(Base):
     username: Mapped[str] = mapped_column(Text, unique=True)
     password_hash: Mapped[str] = mapped_column(Text)
     # Daily macro targets in grams. The kcal target isn't stored: it's calculated from these.
-    protein_target: Mapped[int | None]
-    carbs_target: Mapped[int | None]
-    fat_target: Mapped[int | None]
+    # Always set: new accounts start with these defaults (2030 kcal) and change them in Settings.
+    protein_target: Mapped[int] = mapped_column(server_default=text("150"))
+    carbs_target: Mapped[int] = mapped_column(server_default=text("200"))
+    fat_target: Mapped[int] = mapped_column(server_default=text("70"))
     height_cm: Mapped[Decimal | None] = mapped_column(Numeric(5, 1))
     # How weight and height are shown; always stored in kg and cm.
     units: Mapped[str] = mapped_column(Text, server_default=text("'metric'"))
