@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
-from schemas import Macros
+from schemas import Macros, Slot
 from services import calc_macros, check_food, get_frequent_foods, get_recipes, get_remaining_macros, search_foods
 
 
@@ -54,6 +54,7 @@ class SuggestedItem(BaseModel):
     food_id: int  # for the app's Log it / Save as recipe buttons; not shown to the user
     name: str  # from the database, never from the model, so what's shown is what gets logged
     grams: float
+    per_100g: Macros
 
 
 class MealSuggestion(BaseModel):
@@ -70,6 +71,7 @@ class MealRequest(BaseModel):
     day: date
     feedback: list[UserText] = Field(default_factory=list, max_length=5)
     previous: MealSuggestion | None = None
+    slot: Slot | None = None
 
 
 def tool(name: str, description: str, input_model: type[BaseModel]) -> dict:
@@ -89,6 +91,11 @@ TOOLS = [
         "Search the user's own foods and shared foods by name. A food matches only if "
         "its name has every word of the query, in any order. The user's own foods come "
         "first, then names starting with the first word, then shorter names. "
+        "Food names are in Hebrew (most come from the Israeli Ministry of Health database), so always "
+        "search in Hebrew, e.g. 'חזה עוף' for chicken breast, 'ביצה' for egg, 'יוגורט' for yogurt. "
+        "Use two specific words when you can; names often include the cut, the cooking method and a "
+        "brand, so read them before picking one. If nothing matches, try other or fewer words before "
+        "deciding a food isn't available. "
         "Use this to find a food_id before calling calc_macros.",
         SearchFoodsInput,
     ),
@@ -153,12 +160,19 @@ def run_tool(name: str, tool_input: dict, db: Session, user_id: int, day: date) 
         elif name == "propose_meal":
             args = ProposeMealInput.model_validate(tool_input)
             total = calc_macros(db, user_id, [item.model_dump() for item in args.items])  # checks every food
-            items = [
-                SuggestedItem(
-                    food_id=item.food_id, name=check_food(db, user_id, item.food_id, None).name, grams=item.grams
+            items = []
+            for item in args.items:
+                food = check_food(db, user_id, item.food_id, None)
+                items.append(
+                    SuggestedItem(
+                        food_id=item.food_id,
+                        name=food.name,
+                        grams=item.grams,
+                        per_100g=Macros(
+                            kcal=food.kcal_100g, protein=food.protein_100g, carbs=food.carbs_100g, fat=food.fat_100g
+                        ),
+                    )
                 )
-                for item in args.items
-            ]
             result = MealSuggestion(text=args.text, items=items, macros=total)
         else:
             raise ToolError(f"Unknown tool: {name}")
@@ -173,7 +187,9 @@ def run_tool(name: str, tool_input: dict, db: Session, user_id: int, day: date) 
 
 # ---------- The loop ----------
 
-MAX_ROUNDS = 6
+# One round is one request to Claude; tools called together in one turn share a round. A typical meal
+# takes about 4 (remaining + frequent foods, searches, calc_macros, propose_meal), so this leaves room for retries.
+MAX_ROUNDS = 10
 
 
 class NoAnswer(Exception):
@@ -186,16 +202,37 @@ class TooManyRounds(Exception):
 
 def system_prompt(day: date) -> str:
     # Built per request, because the day comes from the request (the user's own "today").
+    # Three parts: what a good meal is, how to work, and how to answer. Without the first, the model
+    # optimizes the numbers alone (e.g. chicken with cottage cheese, ~1000 kcal in one meal).
     return (
-        f"Today is {day}. Suggest meals that fit the user's remaining calories and macros. "
-        "Prefer foods and recipes they already eat. "
-        "Always verify a meal with calc_macros before suggesting it. Never invent food IDs. "
+        f"Today is {day}. You suggest one meal for the user, from foods in their food database.\n\n"
+        "A good meal:\n"
+        "- Is something people in Israel actually eat together: usually a protein, a carb or bread, and "
+        "vegetables, with foods that go together (e.g. chicken, rice and salad; eggs, bread and cottage "
+        "cheese; tuna in a pita; yogurt with granola and fruit). Never combine foods just to hit the numbers.\n"
+        "- Uses normal portion sizes.\n"
+        "- Covers only its share of what's left today: about a third of the remaining kcal for a main meal, "
+        "less for a snack. Don't try to reach the whole day's targets in one meal.\n"
+        "- Prefers foods and recipes the user already eats.\n"
+        "- Is named only by what's actually in it. A salad is its vegetables, listed separately (e.g. "
+        "cucumber, tomato and a teaspoon of olive oil); never call a single vegetable a salad.\n\n"
+        "How to work, dish first:\n"
+        "1. Check what's left today and what the user usually eats, both in one turn.\n"
+        "2. Pick a real dish for this meal from your own knowledge, then list its ingredients, "
+        "including the small ones that add calories, like oil.\n"
+        "3. Search the database for every ingredient, all in one turn. The database has thousands of foods, "
+        "not only ones the user has logged. If an ingredient isn't there, swap it for a similar one or "
+        "pick another dish; don't drop it silently.\n"
+        "4. Scale the portions to this meal's share of the day, then verify the meal with calc_macros. "
+        "Never invent food IDs.\n\n"
         "Give your final suggestion by calling propose_meal. If no meal fits, say why in plain text instead."
     )
 
 
 def first_message(body: MealRequest) -> str:
     lines = [body.request]
+    if body.slot is not None:
+        lines.insert(0, f"This is for {body.slot}.")
     if body.previous is not None:
         lines.append("You suggested:")
         for item in body.previous.items:

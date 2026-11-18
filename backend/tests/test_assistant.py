@@ -22,6 +22,7 @@ from assistant import (
 )
 from main import app
 from models import FoodItem, FoodSource, LogEntry
+from schemas import Macros
 
 DAY = date(2026, 11, 16)
 
@@ -83,7 +84,14 @@ def test_propose_meal_returns_names_and_the_total(db, user, chicken):
 
     assert out == {
         "text": "High in protein.",
-        "items": [{"food_id": chicken.id, "name": "chicken breast", "grams": 150}],
+        "items": [
+            {
+                "food_id": chicken.id,
+                "name": "chicken breast",
+                "grams": 150,
+                "per_100g": {"kcal": 200, "protein": 30, "carbs": 0, "fat": 8},  # for the card's live total
+            }
+        ],
         "macros": {"kcal": 300, "protein": 45, "carbs": 0, "fat": 12},
     }
 
@@ -229,9 +237,11 @@ def test_all_results_of_one_round_go_back_in_one_message(db, user, chicken):
 def test_a_bad_proposal_goes_back_to_the_model_to_fix(db, user, chicken):
     # Purpose: an invented food id doesn't fail the request; the model sees the error
     # (is_error) and tries again with a real one.
+    invented = {"text": "Try this.", "items": [{"food_id": 999999, "grams": 100}]}
+    real = {"text": "Try this.", "items": [{"food_id": chicken.id, "grams": 100}]}
     fake = FakeClaude([
-        response("tool_use", tool_use("propose_meal", {"text": "Try this.", "items": [{"food_id": 999999, "grams": 100}]})),
-        response("tool_use", tool_use("propose_meal", {"text": "Try this.", "items": [{"food_id": chicken.id, "grams": 100}]})),
+        response("tool_use", tool_use("propose_meal", invented)),
+        response("tool_use", tool_use("propose_meal", real)),
     ])
 
     meal = suggest_meal(fake, db, user.id, "snack?", DAY)
@@ -295,7 +305,14 @@ def test_endpoint_returns_the_suggestion(client, db, chicken):
     assert res.status_code == 200
     assert res.json() == {
         "text": "High in protein.",
-        "items": [{"food_id": chicken.id, "name": "chicken breast", "grams": 150}],
+        "items": [
+            {
+                "food_id": chicken.id,
+                "name": "chicken breast",
+                "grams": 150,
+                "per_100g": {"kcal": 200, "protein": 30, "carbs": 0, "fat": 8},  # for the card's live total
+            }
+        ],
         "macros": {"kcal": 300, "protein": 45, "carbs": 0, "fat": 12},
     }
     assert "Today is 2026-11-16." in fake.calls[0]["system"]
@@ -322,7 +339,8 @@ def test_bad_body_is_422_and_never_calls_claude(client, body):
 
 def test_anthropic_down_is_502(client):
     # Purpose: an outside failure says so instead of crashing (500).
-    use_fake_claude(anthropic.APIConnectionError(request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")))
+    down = anthropic.APIConnectionError(request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
+    use_fake_claude(down)
 
     res = ask(client)
 
@@ -357,8 +375,12 @@ def test_endpoint_needs_login(anon_client):
 CHICKEN_AND_RICE = MealSuggestion(
     text="High in protein.",
     items=[
-        SuggestedItem(food_id=1, name="chicken breast", grams=150),
-        SuggestedItem(food_id=2, name="white rice", grams=200.5),
+        SuggestedItem(
+            food_id=1, name="chicken breast", grams=150, per_100g=Macros(kcal=200, protein=30, carbs=0, fat=8)
+        ),
+        SuggestedItem(
+            food_id=2, name="white rice", grams=200.5, per_100g=Macros(kcal=130, protein=2.5, carbs=28, fat=0.5)
+        ),
     ],
     macros=None,
 )
@@ -422,6 +444,43 @@ def test_bad_feedback_is_422_and_never_calls_claude(client, feedback):
     fake = use_fake_claude()
 
     res = client.post("/api/assistant/meal", json={"request": "dinner?", "day": "2026-11-16", "feedback": feedback})
+
+    assert res.status_code == 422
+    assert fake.calls == []
+
+
+# ---------- slot: which meal is being planned ----------
+
+
+def test_first_message_starts_with_the_slot():
+    # Purpose: the model reads which meal it's planning before the request, so it can size it
+    # (a main meal is about a third of what's left, a snack less) and pick fitting foods.
+    message = first_message(MealRequest(request="something light", day=DAY, slot="dinner"))
+
+    assert message.splitlines()[0] == "This is for dinner."
+    assert "something light" in message
+
+
+def test_first_message_without_slot_has_no_slot_line():
+    # Purpose: slot is optional; without it the message is just the request, as before.
+    assert first_message(MealRequest(request="something light", day=DAY)) == "something light"
+
+
+def test_endpoint_sends_the_slot_to_the_model(client):
+    # Purpose: the slot from the phone reaches Claude's first message.
+    fake = use_fake_claude(response("end_turn", text("Try oatmeal.")))
+
+    res = client.post("/api/assistant/meal", json={"request": "ideas?", "day": "2026-11-16", "slot": "breakfast"})
+
+    assert res.status_code == 200
+    assert fake.calls[0]["messages"][0]["content"].startswith("This is for breakfast.")
+
+
+def test_unknown_slot_is_422_and_never_calls_claude(client):
+    # Purpose: only the four slots log_entry allows, so a meal can't be planned for a slot it can't be logged in.
+    fake = use_fake_claude()
+
+    res = client.post("/api/assistant/meal", json={"request": "ideas?", "day": "2026-11-16", "slot": "brunch"})
 
     assert res.status_code == 422
     assert fake.calls == []
