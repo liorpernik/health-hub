@@ -8,6 +8,8 @@ import type {
   LogEntry,
   LogEntryChanges,
   LogEntryInput,
+  MealRequest,
+  MealSuggestion,
   OpenFoodFactsProduct,
   ProfileChanges,
   Recipe,
@@ -285,4 +287,13 @@ export function updateLogEntry(id: number, changes: LogEntryChanges): Promise<Lo
 
 export function deleteLogEntry(id: number): Promise<void> {
   return request(`/api/log/${id}`, { method: "DELETE" });
+}
+
+// ---------- Meal assistant ----------
+
+// A meal suggestion for `day`, from foods you eat and what's left of that day's targets; nothing is saved.
+// It can take several seconds (the assistant looks things up before answering).
+// 422: no usable answer, try rephrasing; 502: the assistant is down.
+export function suggestMeal(body: MealRequest): Promise<MealSuggestion> {
+  return request("/api/assistant/meal", { method: "POST", body: JSON.stringify(body) });
 }

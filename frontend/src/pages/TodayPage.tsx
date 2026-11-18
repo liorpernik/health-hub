@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useOutletContext, useSearchParams } from "react-router";
 import { createLogEntry, fetchDay } from "../api";
+import AssistantSheet from "../components/AssistantSheet";
 import { MacroChips } from "../components/CardParts";
 import DayRings from "../components/DayRings";
 import EntrySheet from "../components/EntrySheet";
@@ -12,7 +13,12 @@ import { SLOTS, slotForNow } from "../slots";
 import type { DayLog, LayoutContext, LogEntry, Recipe, Slot } from "../types";
 
 // Which sheet is open on top of the page.
-type SheetState = { mode: "closed" } | { mode: "food" } | { mode: "recipe" } | { mode: "entry"; entry: LogEntry };
+type SheetState =
+  | { mode: "closed" }
+  | { mode: "food" }
+  | { mode: "recipe" }
+  | { mode: "entry"; entry: LogEntry }
+  | { mode: "assistant" };
 
 export default function TodayPage() {
   const { user } = useOutletContext<LayoutContext>();
@@ -170,6 +176,30 @@ export default function TodayPage() {
         </div>
       </section>
 
+      {/* The assistant plans around what's left of today, so it's only offered on today. */}
+      {day === today && (
+        <button
+          type="button"
+          className="fab assistant-fab"
+          onClick={() => setSheet({ mode: "assistant" })}
+          aria-label="Meal ideas"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 5h16v11H9l-5 4V5Z" />
+            <path d="M8 9.5h8M8 12.5h5" />
+          </svg>
+        </button>
+      )}
+
+      {/* Always mounted (only hidden when closed), so the chat survives closing and reopening. */}
+      <AssistantSheet
+        open={sheet.mode === "assistant"}
+        day={today}
+        slot={slot}
+        onSlotChange={setSlot} // the sheet and the meal tab always agree
+        onLogged={reload}
+        onClose={closeSheet}
+      />
       <FoodPicker open={sheet.mode === "food"} onClose={closeSheet} onPick={addFood} />
       <RecipePicker open={sheet.mode === "recipe"} onClose={closeSheet} onPick={addRecipe} />
       {sheet.mode === "entry" && (

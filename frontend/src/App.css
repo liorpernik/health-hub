@@ -1634,3 +1634,167 @@ textarea::placeholder {
 .pick-row:disabled:hover {
   background: none;
 }
+
+/* Meal assistant: a chat in a bottom sheet */
+
+.assistant-sheet .sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 70svh; /* the same height whether the chat is empty or long */
+}
+
+.assistant-sheet .sheet-header {
+  gap: 4px;
+  margin-bottom: 0;
+}
+
+.assistant-sheet .sheet-header h2 {
+  flex: 1; /* pushes "New chat" and ✕ to the right */
+}
+
+.thread {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.assistant-intro p {
+  margin: 0 0 8px;
+}
+
+.assistant-intro-title {
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.example-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.example-chips button {
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.bubble {
+  max-width: 85%;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 18px;
+  overflow-wrap: anywhere; /* a long word can't push the sheet wider than the phone */
+}
+
+.bubble.user {
+  align-self: flex-end;
+  border-bottom-right-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+.bubble.thinking {
+  align-self: flex-start;
+  background: var(--surface-muted);
+  font-style: italic;
+}
+
+.suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface-muted);
+}
+
+.suggestion-text {
+  margin: 0;
+  color: var(--text-strong);
+}
+
+.suggestion-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suggestion-items li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-strong);
+}
+
+.suggestion-grams {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.suggestion-kcal {
+  margin: 0;
+  font-weight: 700;
+  color: var(--kcal);
+}
+
+.assistant-input {
+  display: flex;
+  gap: 8px;
+}
+
+.assistant-input input {
+  flex: 1;
+  min-width: 0; /* lets the input shrink next to the button on a narrow phone */
+}
+
+/* The assistant's bubble on Today: the + button's spot, but round with a chat icon, so it doesn't read as "add" */
+
+.assistant-fab {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.assistant-fab svg {
+  width: 28px;
+  height: 28px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Older suggestions stay in the chat as history, faded so the latest one stands out */
+.suggestion.old {
+  opacity: 0.6;
+}
+
+.suggestion-items li {
+  align-items: center;
+}
+
+.suggestion-grams input {
+  width: 5.5em;
+  margin-right: 4px;
+  padding: 6px 8px;
+  text-align: right;
+}
+
+.suggestion-logged {
+  margin: 0;
+  font-weight: 700;
+  color: var(--accent-strong);
+}

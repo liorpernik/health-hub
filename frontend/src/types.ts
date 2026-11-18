@@ -175,6 +175,25 @@ export type WorkoutExerciseInput = { exercise_id: number; sets: number; min_reps
 // What we send to create a workout (WorkoutCreate); PATCH takes any part of it.
 export type WorkoutInput = { name: string; exercises: WorkoutExerciseInput[] };
 
+// Matches SuggestedItem in backend/assistant.py. `name` comes from the database, so it's
+// exactly the food that Log it saves; `food_id` is for logging and never shown.
+// `per_100g` is the food's own values, so the card can recalculate its total when you edit the grams.
+export type SuggestedItem = { food_id: number; name: string; grams: number; per_100g: Macros };
+
+// Matches MealSuggestion: the assistant's answer. A words-only answer ("you're over your
+// fat target") has no items and null macros, so there's nothing to log.
+export type MealSuggestion = { text: string; items: SuggestedItem[]; macros: Macros | null };
+
+// What we send (MealRequest). The first ask is request + day (+ slot, which meal it's for); each
+// "try again" adds the suggestion being shown (previous) and every change asked for so far (feedback, oldest first).
+export type MealRequest = {
+  request: string;
+  day: string;
+  slot?: Slot;
+  previous?: MealSuggestion;
+  feedback?: string[];
+};
+
 // What App's layout hands to every page (read with useOutletContext).
 // `setUser` replaces the logged-in user after a change, e.g. new targets.
 export type LayoutContext = { user: User; logOut: () => void; setUser: (user: User) => void };
