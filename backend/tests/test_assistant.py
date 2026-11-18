@@ -2,9 +2,25 @@ import json
 from datetime import date
 from types import SimpleNamespace
 
+import anthropic
+import httpx
 import pytest
 
-from assistant import MAX_ROUNDS, TOOLS, NoAnswer, TooManyRounds, ToolError, run_tool, suggest_meal
+from ai import get_ai_client
+from assistant import (
+    MAX_ROUNDS,
+    TOOLS,
+    MealRequest,
+    MealSuggestion,
+    NoAnswer,
+    SuggestedItem,
+    TooManyRounds,
+    ToolError,
+    first_message,
+    run_tool,
+    suggest_meal,
+)
+from main import app
 from models import FoodItem, FoodSource, LogEntry
 
 DAY = date(2026, 11, 16)
@@ -141,7 +157,10 @@ class FakeClaude:
     def create(self, **kwargs):
         # Copy the list: suggest_meal keeps appending to it after this call.
         self.calls.append({**kwargs, "messages": list(kwargs["messages"])})
-        return self.responses.pop(0)  # IndexError if the loop asks for more than the script has
+        next_response = self.responses.pop(0)  # IndexError if the loop asks for more than the script has
+        if isinstance(next_response, Exception):
+            raise next_response  # e.g. Anthropic being down
+        return next_response
 
 
 def tool_use(name, tool_input, id="toolu_1"):
@@ -249,3 +268,160 @@ def test_endless_tool_calls_stop_after_max_rounds(db, user):
         suggest_meal(fake, db, user.id, "dinner?", DAY)
 
     assert len(fake.calls) == MAX_ROUNDS
+
+
+# ---------- the endpoint: POST /api/assistant/meal ----------
+
+
+def use_fake_claude(*responses):
+    """Makes the route get a FakeClaude instead of the real client (the client fixture clears overrides)."""
+    fake = FakeClaude(responses)
+    app.dependency_overrides[get_ai_client] = lambda: fake
+    return fake
+
+
+def ask(client, request="dinner ideas?", day="2026-11-16"):
+    return client.post("/api/assistant/meal", json={"request": request, "day": day})
+
+
+def test_endpoint_returns_the_suggestion(client, db, chicken):
+    # Purpose: the phone gets names, grams and the total as JSON, and the route uses the day from the body.
+    fake = use_fake_claude(response("tool_use", tool_use("propose_meal", {
+        "text": "High in protein.", "items": [{"food_id": chicken.id, "grams": 150}],
+    })))
+
+    res = ask(client)
+
+    assert res.status_code == 200
+    assert res.json() == {
+        "text": "High in protein.",
+        "items": [{"food_id": chicken.id, "name": "chicken breast", "grams": 150}],
+        "macros": {"kcal": 300, "protein": 45, "carbs": 0, "fat": 12},
+    }
+    assert "Today is 2026-11-16." in fake.calls[0]["system"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"request": "dinner?"},  # day missing: the server must not guess the user's today
+        {"request": "dinner?", "day": "tomorrow"},
+        {"request": "   ", "day": "2026-11-16"},  # nothing to ask
+        {"request": "x" * 201, "day": "2026-11-16"},  # too long: every character costs tokens
+    ],
+)
+def test_bad_body_is_422_and_never_calls_claude(client, body):
+    # Purpose: FastAPI rejects a bad body before the route runs, so no money is spent on it.
+    fake = use_fake_claude()
+
+    res = client.post("/api/assistant/meal", json=body)
+
+    assert res.status_code == 422
+    assert fake.calls == []
+
+
+def test_anthropic_down_is_502(client):
+    # Purpose: an outside failure says so instead of crashing (500).
+    use_fake_claude(anthropic.APIConnectionError(request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")))
+
+    res = ask(client)
+
+    assert res.status_code == 502
+    assert res.json()["detail"] == "The meal assistant is unavailable, try again later"
+
+
+def test_no_answer_is_422(client):
+    # Purpose: a refusal or cut-off answer reaches the phone as a message, not a 500.
+    use_fake_claude(response("refusal"))
+
+    assert ask(client).status_code == 422
+
+
+def test_too_many_rounds_is_422(client):
+    # Purpose: an endless tool loop ends with a message, not a 500.
+    use_fake_claude(*[response("tool_use", tool_use("get_remaining_macros", {}))] * MAX_ROUNDS)
+
+    assert ask(client).status_code == 422
+
+
+def test_endpoint_needs_login(anon_client):
+    # Purpose: only logged-in users can use the AI, so strangers can't spend the key.
+    fake = use_fake_claude()
+
+    assert ask(anon_client).status_code == 401
+    assert fake.calls == []
+
+
+# ---------- feedback: "not chicken" ----------
+
+CHICKEN_AND_RICE = MealSuggestion(
+    text="High in protein.",
+    items=[
+        SuggestedItem(food_id=1, name="chicken breast", grams=150),
+        SuggestedItem(food_id=2, name="white rice", grams=200.5),
+    ],
+    macros=None,
+)
+
+
+def test_first_message_without_previous_is_just_the_request():
+    # Purpose: the first ask goes to the model exactly as typed.
+    assert first_message(MealRequest(request="dinner ideas?", day=DAY)) == "dinner ideas?"
+
+
+def test_first_message_lists_the_previous_meal_and_every_feedback():
+    # Purpose: on "try again" the model sees what it suggested (names and grams, readable,
+    # not food ids) and all the feedback, so earlier wishes aren't forgotten.
+    body = MealRequest(
+        request="dinner ideas?", day=DAY, previous=CHICKEN_AND_RICE, feedback=["not chicken", "smaller portion"]
+    )
+
+    message = first_message(body)
+
+    assert message.startswith("dinner ideas?")
+    assert "150 g chicken breast" in message
+    assert "200.5 g white rice" in message
+    assert "food_id" not in message
+    assert message.index("not chicken") < message.index("smaller portion")  # oldest first
+
+
+def test_first_message_keeps_feedback_without_previous():
+    # Purpose: "dinner, not chicken" still makes sense as an instruction, so it isn't dropped.
+    message = first_message(MealRequest(request="dinner ideas?", day=DAY, feedback=["not chicken"]))
+
+    assert "not chicken" in message
+
+
+def test_endpoint_sends_the_feedback_to_the_model(client, db):
+    # Purpose: the phone's previous suggestion and feedback reach Claude in the first message.
+    fake = use_fake_claude(response("end_turn", text("How about salmon?")))
+    body = {
+        "request": "dinner ideas?",
+        "day": "2026-11-16",
+        "previous": CHICKEN_AND_RICE.model_dump(mode="json"),
+        "feedback": ["not chicken"],
+    }
+
+    res = client.post("/api/assistant/meal", json=body)
+
+    assert res.status_code == 200
+    first = fake.calls[0]["messages"][0]["content"]
+    assert "150 g chicken breast" in first and "not chicken" in first
+
+
+@pytest.mark.parametrize(
+    "feedback",
+    [
+        ["   "],  # blank
+        ["x" * 201],  # too long
+        ["a", "b", "c", "d", "e", "f"],  # more than 5: each one costs tokens on every try
+    ],
+)
+def test_bad_feedback_is_422_and_never_calls_claude(client, feedback):
+    # Purpose: each feedback item follows the same rules as the request, and the list has a limit.
+    fake = use_fake_claude()
+
+    res = client.post("/api/assistant/meal", json={"request": "dinner?", "day": "2026-11-16", "feedback": feedback})
+
+    assert res.status_code == 422
+    assert fake.calls == []

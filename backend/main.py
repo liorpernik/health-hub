@@ -13,6 +13,7 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from ai import AiDep
+from assistant import MealRequest, MealSuggestion, NoAnswer, TooManyRounds, first_message, suggest_meal
 from auth import create_access_token, get_current_user_id, hash_password, verify_password
 from db import get_db
 from models import (
@@ -738,3 +739,18 @@ def scan_label(photo: UploadFile, client: AiDep):
         raise HTTPException(
             status_code=422, detail="The numbers read from the label don't look right, try another photo"
         )
+
+
+# ---------- Meal assistant ----------
+
+
+@app.post("/api/assistant/meal", response_model=MealSuggestion)
+def suggest(body: MealRequest, client: AiDep, db: SessionDep, user_id: CurrentUserId):
+    try:
+        return suggest_meal(client, db, user_id, first_message(body), body.day)
+    except anthropic.APIError:
+        raise HTTPException(status_code=502, detail="The meal assistant is unavailable, try again later")
+    except NoAnswer:
+        raise HTTPException(status_code=422, detail="The assistant couldn't suggest a meal, try rephrasing")
+    except TooManyRounds:
+        raise HTTPException(status_code=422, detail="The assistant took too long to think")

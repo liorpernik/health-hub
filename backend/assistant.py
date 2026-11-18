@@ -1,5 +1,6 @@
 import json
 from datetime import date
+from typing import Annotated
 
 from anthropic import Anthropic
 from fastapi import HTTPException
@@ -46,7 +47,7 @@ class ProposeMealInput(CalcMacrosInput):
     text: str = Field(pattern=r"\S", description="One or two sentences for the user on why this meal fits.")
 
 
-# ---------- The answer ----------
+# ---------- The request and answer ----------
 
 
 class SuggestedItem(BaseModel):
@@ -59,6 +60,16 @@ class MealSuggestion(BaseModel):
     text: str
     items: list[SuggestedItem]  # empty when the model answered in words only
     macros: Macros | None  # the whole meal's total, from calc_macros; None when there are no items
+
+
+UserText = Annotated[str, Field(max_length=200, pattern=r"\S")]  # typed by the user: not blank, not huge
+
+
+class MealRequest(BaseModel):
+    request: UserText
+    day: date
+    feedback: list[UserText] = Field(default_factory=list, max_length=5)
+    previous: MealSuggestion | None = None
 
 
 def tool(name: str, description: str, input_model: type[BaseModel]) -> dict:
@@ -143,7 +154,9 @@ def run_tool(name: str, tool_input: dict, db: Session, user_id: int, day: date) 
             args = ProposeMealInput.model_validate(tool_input)
             total = calc_macros(db, user_id, [item.model_dump() for item in args.items])  # checks every food
             items = [
-                SuggestedItem(food_id=item.food_id, name=check_food(db, user_id, item.food_id, None).name, grams=item.grams)
+                SuggestedItem(
+                    food_id=item.food_id, name=check_food(db, user_id, item.food_id, None).name, grams=item.grams
+                )
                 for item in args.items
             ]
             result = MealSuggestion(text=args.text, items=items, macros=total)
@@ -181,22 +194,34 @@ def system_prompt(day: date) -> str:
     )
 
 
+def first_message(body: MealRequest) -> str:
+    lines = [body.request]
+    if body.previous is not None:
+        lines.append("You suggested:")
+        for item in body.previous.items:
+            lines.append(f"{item.grams:g} g {item.name}")
+    if body.feedback:
+        lines.append("The user's feedback, oldest first:")
+        for item in body.feedback:
+            lines.append(" - " + item)
+    return "\n".join(lines)
+
+
 def suggest_meal(client: Anthropic, db: Session, user_id: int, request: str, day: date) -> MealSuggestion:
     messages = [{"role": "user", "content": request}]
     for _ in range(MAX_ROUNDS):
         resp = client.messages.create(
             model="claude-haiku-5-5",
-            max_tokens=16000,  # thinking is on by default and shares this budget
+            max_tokens=16000,
             system=system_prompt(day),
             tools=TOOLS,
             messages=messages,
         )
         if resp.stop_reason == "end_turn":
-            # Words only, e.g. "you're already over your fat target": nothing to log.
             text = "".join(b.text for b in resp.content if b.type == "text")
             return MealSuggestion(text=text, items=[], macros=None)
         if resp.stop_reason != "tool_use":
-            # "refusal" or "max_tokens": the text would be empty or cut off, so don't pass it on as an answer.
+            # refusal or max_tokens
             raise NoAnswer(f"The assistant stopped early ({resp.stop_reason}).")
 
         messages.append({"role": "assistant", "content": resp.content})  # all of it, thinking blocks too
@@ -207,11 +232,11 @@ def suggest_meal(client: Anthropic, db: Session, user_id: int, request: str, day
             try:
                 out = run_tool(b.name, b.input, db, user_id, day)
                 if b.name == "propose_meal":
-                    # A valid final answer: stop here. run_tool returns JSON text, so turn it back into the model.
+                    # A valid final answer
                     return MealSuggestion.model_validate_json(out)
                 results.append({"type": "tool_result", "tool_use_id": b.id, "content": out})
             except ToolError as e:  # only what the model can fix
                 results.append({"type": "tool_result", "tool_use_id": b.id, "content": str(e), "is_error": True})
-        messages.append({"role": "user", "content": results})  
+        messages.append({"role": "user", "content": results})
 
     raise TooManyRounds(f"No answer after {MAX_ROUNDS} rounds of tool calls.")
