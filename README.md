@@ -1,8 +1,8 @@
 # Health Hub
 
 A personal health web app for daily use on a phone: food logging with macros,
-saved recipes, barcode scanning, reading nutrition labels from a photo, and a workout routine with exercise photos and
-replacement suggestions.
+saved recipes, barcode scanning, reading nutrition labels from a photo, an AI meal assistant that suggests meals fitting
+what's left of the day, and a workout routine with exercise photos and replacement suggestions.
 
 **Stack:** FastAPI · SQLAlchemy 2.0 · Alembic · PostgreSQL 17 · React + Vite + TypeScript · Docker Compose
 
@@ -30,6 +30,7 @@ replacement suggestions.
 | Workout tab: exercises grouped by muscle; exercise sheet with photos, steps, video link, replacement suggestions | done |
 | Exercise picker: search by name and/or browse by muscle | done |
 | Label photo: an AI reads a nutrition label into the "Add a food" form; you check and save | done |
+| Meal assistant: a chat on Today suggests a meal from the food database that fits what's left of the day; ask for changes, adjust the grams, log it | done |
 
 ## Run with Docker (recommended)
 
@@ -91,6 +92,7 @@ In `/docs`, click **Authorize** and log in to try them.
 | GET | `/api/foods/{id}/last-amount` | – | `LogEntryOut` or `null`: your newest log entry of this food (latest day, then latest added), to suggest the same amount |
 | GET | `/api/foods/openfoodfacts?query=` | – | `list[OpenFoodFactsProduct]` (barcode, name, brand): OpenFoodFacts products sold in Israel, at most 20; nothing saved; 502 when it's down or rate-limiting |
 | POST | `/api/foods/label-scan` | form upload `photo` (JPEG/PNG/WebP, at most 5 MB) | `LabelDraft`: the label read by Claude (Haiku), macros per 100 g (per-serving labels converted), name often ""; nothing saved; 415 not a photo, 413 too big, 422 unreadable or impossible numbers, 502 the AI is down |
+| POST | `/api/assistant/meal` | `MealRequest` (request, day, optional slot; for a change also `previous` and `feedback`, at most 5, oldest first) | `MealSuggestion` (text, items with name, grams and per-100 g macros, total `macros`); nothing logged. 422 for a bad body, no answer, or more than 10 rounds of tool calls; 502 the AI is down |
 | PATCH | `/api/foods/{id}` | `FoodItemUpdate` (only changed fields) | `FoodItemOut`; 404 if missing or not yours |
 | DELETE | `/api/foods/{id}` | – | 204; 409 if a recipe or a logged day uses it |
 | GET | `/api/recipes` | – | `list[RecipeOut]`: your recipes, not deleted |
@@ -119,6 +121,15 @@ In `/docs`, click **Authorize** and log in to try them.
 - The order of `exercises` is the order of the workout: the backend numbers the
   lines 1..n (`position`); clients don't send positions.
 - Names are unique per user and case-sensitive ("A" and "a" are different).
+
+**Meal assistant** ([backend/assistant.py](backend/assistant.py)): Claude
+(`claude-haiku-5-5`) runs in a tool-calling loop over the app's own services:
+`get_remaining_macros`, `get_frequent_foods`, `search_foods` (in Hebrew, since
+the shared foods are), `get_recipes` and `calc_macros`. It answers by calling
+`propose_meal`, whose input is validated like any request; the names and
+macros on the card come from the database, never from the model. The server
+keeps no chat history: each change request resends the request, the last
+suggestion and all feedback.
 
 `RecipeOut` includes each component's `macros` (that line's total) and the
 recipe's `per_serving` (all lines ÷ `servings_count`), calculated by the backend.
