@@ -1732,13 +1732,24 @@ textarea::placeholder {
 .suggestion-items li {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 12px;
   padding: 6px 0;
   border-bottom: 1px solid var(--border);
   color: var(--text-strong);
 }
 
+/* A long name wraps inside its own column instead of pushing the grams onto another line */
+.suggestion-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .suggestion-grams {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0; /* the input and "g" always keep their width, on one line */
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1780,10 +1791,6 @@ textarea::placeholder {
 /* Older suggestions stay in the chat as history, faded so the latest one stands out */
 .suggestion.old {
   opacity: 0.6;
-}
-
-.suggestion-items li {
-  align-items: center;
 }
 
 .suggestion-grams input {

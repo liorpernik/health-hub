@@ -272,7 +272,10 @@ function SuggestionCard({ suggestion, latest, day, slot, onLogged }: CardProps) 
           {items.map((item, index) => (
             // Keyed by position, not food_id: the model could list the same food twice.
             <li key={index}>
-              <span>{item.name}</span>
+              {/* dir="auto": most names are Hebrew, so let the browser pick the text direction */}
+              <span className="suggestion-name" dir="auto">
+                {item.name}
+              </span>
               {editable ? (
                 <label className="suggestion-grams">
                   <input
