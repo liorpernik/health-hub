@@ -7,7 +7,19 @@ from pydantic import ValidationError
 from assistant import ToolError
 from factories import add_exercise
 from models import AppUser, Workout, WorkoutExercise
-from workout_assistant import TOOLS, ProposeRoutineInput, RoutineIn, check_routine, run_tool
+from assistant import MAX_ROUNDS, NoAnswer, TooManyRounds
+from fakes import FakeClaude, last_results, response, text, tool_use
+from workout_assistant import (
+    TOOLS,
+    ChatTurn,
+    ProposeRoutineInput,
+    RoutineIn,
+    WorkoutChatReq,
+    chat_workout,
+    check_routine,
+    run_tool,
+    to_messages,
+)
 
 
 def line(exercise_id=1, sets=3, min_reps=8, max_reps=12):
@@ -313,3 +325,189 @@ def test_unknown_tool_is_a_tool_error(db, user):
     # Purpose: a tool name we don't have is reported, not an UnboundLocalError.
     with pytest.raises(ToolError, match="Unknown tool: check_routine"):
         run(db, user, "check_routine")
+
+
+# ---------- the chat request (no database needed) ----------
+
+
+def turns(*roles):
+    return [{"role": role, "text": f"{role} {i}"} for i, role in enumerate(roles)]
+
+
+def test_a_conversation_with_a_draft_is_valid():
+    # Purpose: the normal request: alternating turns ending with the user, plus the routine on screen.
+    body = WorkoutChatReq.model_validate(
+        {"turns": turns("user", "assistant", "user"), "draft": {"workouts": [workout()]}}
+    )
+
+    assert [turn.role for turn in body.turns] == ["user", "assistant", "user"]
+    assert body.draft.workouts[0].name == "A"
+
+
+@pytest.mark.parametrize(
+    ("roles", "message"),
+    [
+        ((), "at least 1"),  # nothing to answer
+        (("assistant", "user"), "start with the user"),
+        (("user", "user"), "alternate"),
+        (("user", "assistant"), "last turn must be the user's"),  # Claude would continue its own reply
+        (("user", "assistant") * 15 + ("user",), "at most 30"),  # caps the cost of one conversation
+    ],
+)
+def test_turns_in_the_wrong_order_are_rejected(roles, message):
+    # Purpose: Claude needs user and assistant to take turns, ending with the user's new message.
+    with pytest.raises(ValidationError, match=message):
+        WorkoutChatReq.model_validate({"turns": turns(*roles)})
+
+
+@pytest.mark.parametrize(
+    ("turn", "message"),
+    [
+        ({"role": "system", "text": "hi"}, "'user' or 'assistant'"),  # would be a 400 from Claude, so a 502
+        ({"role": "user", "text": "   "}, "String should match pattern"),  # an empty bubble
+        ({"role": "user", "text": "x" * 501}, "at most 500 characters"),
+        ({"role": "assistant", "text": "x" * 4001}, "at most 4000 characters"),
+    ],
+)
+def test_a_bad_turn_is_rejected(turn, message):
+    # Purpose: the per-message limits that keep each request small.
+    with pytest.raises(ValidationError, match=message):
+        ChatTurn.model_validate(turn)
+
+
+def test_the_assistants_replies_can_be_longer_than_the_users():
+    # Purpose: the model's answers are sent back as the phone got them, so they get their own, larger limit.
+    ChatTurn.model_validate({"role": "assistant", "text": "x" * 501})
+
+
+# ---------- to_messages ----------
+
+
+def test_turns_become_claude_messages_in_order():
+    # Purpose: each turn becomes one message with the same role and text, and no draft adds nothing.
+    body = WorkoutChatReq.model_validate({"turns": turns("user", "assistant", "user")})
+
+    assert to_messages(body.turns, None) == [
+        {"role": "user", "content": "user 0"},
+        {"role": "assistant", "content": "assistant 1"},
+        {"role": "user", "content": "user 2"},
+    ]
+
+
+def test_the_draft_goes_on_the_last_user_message_with_ids(db, user, squat):
+    # Purpose: the model sees the latest routine, with the ids it needs to change it, and only once.
+    saved = add_workout(db, user.id, "Legs")
+    routine = RoutineIn.model_validate(
+        {"workouts": [workout("Legs", saved.id, [line(squat.id, 3, 6, 8)]), workout("Arms", lines=[line(squat.id)])]}
+    )
+    body = WorkoutChatReq.model_validate({"turns": turns("user", "assistant", "user")})
+
+    messages = to_messages(body.turns, check_routine(db, user.id, routine))
+
+    assert messages[0]["content"] == "user 0"
+    assert messages[2]["content"].startswith("user 2\n\n")
+    assert f"- Legs (workout_id {saved.id}): [{squat.id}] Barbell Squat 3x6-8" in messages[2]["content"]
+    assert f"- Arms (new): [{squat.id}] Barbell Squat 3x8-12" in messages[2]["content"]
+
+
+# ---------- the loop (chat_workout) with a fake client ----------
+
+
+def chat(fake, db, user):
+    return chat_workout(fake, db, user.id, [{"role": "user", "content": "3 days, gym, build muscle"}])
+
+
+def test_a_text_answer_leaves_the_draft_unchanged(db, user):
+    # Purpose: in a chat, a question back to the user is a normal ending; draft None means "keep what's on screen".
+    fake = FakeClaude([response("end_turn", text("How many days a week "), text("can you train?"))])
+
+    reply = chat(fake, db, user)
+
+    assert reply.text == "How many days a week can you train?"
+    assert reply.draft is None
+
+
+def test_the_request_has_the_system_prompt_and_the_tools(db, user):
+    # Purpose: every call carries the instructions and the tool list.
+    fake = FakeClaude([response("end_turn", text("Hi!"))])
+
+    chat(fake, db, user)
+
+    assert "get_workouts" in fake.calls[0]["system"]
+    assert fake.calls[0]["tools"] == TOOLS
+
+
+def test_search_then_propose_returns_the_draft(db, user, squat):
+    # Purpose: the normal path: a tool's result goes back to the model, and propose_routine ends the reply.
+    proposal = {"text": "A leg day to start.", "workouts": [workout("Legs", lines=[line(squat.id)])]}
+    fake = FakeClaude(
+        [
+            response("tool_use", tool_use("search_exercises", {"query": "squat"}, id="toolu_search")),
+            response("tool_use", tool_use("propose_routine", proposal)),
+        ]
+    )
+
+    reply = chat(fake, db, user)
+
+    assert reply.text == "A leg day to start."
+    assert reply.draft.workouts[0].exercises[0].exercise.name == "Barbell Squat"
+    [result] = last_results(fake.calls[1])
+    assert result["tool_use_id"] == "toolu_search"
+    assert json.loads(result["content"])[0]["name"] == "Barbell Squat"
+
+
+def test_all_results_of_one_round_go_back_in_one_message(db, user, squat):
+    # Purpose: the API expects every tool_result of a response in a single user message.
+    fake = FakeClaude(
+        [
+            response(
+                "tool_use",
+                tool_use("get_workouts", {}, id="toolu_a"),
+                tool_use("search_exercises", {"query": "squat"}, id="toolu_b"),
+            ),
+            response("end_turn", text("Done.")),
+        ]
+    )
+
+    chat(fake, db, user)
+
+    assert [r["tool_use_id"] for r in last_results(fake.calls[1])] == ["toolu_a", "toolu_b"]
+
+
+def test_a_bad_proposal_goes_back_to_the_model_to_fix(db, user, squat):
+    # Purpose: a name clash doesn't fail the request; the model sees the error (is_error) and tries again.
+    add_workout(db, user.id, "Legs")
+    clash = {"text": "Here.", "workouts": [workout("Legs", lines=[line(squat.id)])]}
+    fixed = {"text": "Here.", "workouts": [workout("Legs 2", lines=[line(squat.id)])]}
+    fake = FakeClaude(
+        [
+            response("tool_use", tool_use("propose_routine", clash)),
+            response("tool_use", tool_use("propose_routine", fixed)),
+        ]
+    )
+
+    reply = chat(fake, db, user)
+
+    [error] = last_results(fake.calls[1])
+    assert error["is_error"] is True
+    assert "Legs" in error["content"]
+    assert reply.draft.workouts[0].name == "Legs 2"
+
+
+@pytest.mark.parametrize("stop_reason", ["refusal", "max_tokens"])
+def test_stopping_early_is_no_answer(db, user, stop_reason):
+    # Purpose: a refusal or a cut-off reply isn't shown as if it were an answer.
+    fake = FakeClaude([response(stop_reason, text("..."))])
+
+    with pytest.raises(NoAnswer):
+        chat(fake, db, user)
+
+
+def test_endless_tool_calls_stop_after_max_rounds(db, user):
+    # Purpose: a model that never finishes costs at most MAX_ROUNDS calls.
+    fake = FakeClaude([response("tool_use", tool_use("get_workouts", {}))] * MAX_ROUNDS)
+
+    with pytest.raises(TooManyRounds):
+        chat(fake, db, user)
+
+    assert len(fake.calls) == MAX_ROUNDS

@@ -1,8 +1,11 @@
+from typing import Literal
+
+from anthropic import Anthropic
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy.orm import Session
 
-from assistant import NoInput, ToolError, to_json, tool
+from assistant import MAX_ROUNDS, NoAnswer, NoInput, TooManyRounds, ToolError, to_json, tool
 from models import Exercise
 from schemas import ExerciseCategory, ExerciseOut, Muscle, WorkoutCreate, WorkoutOut
 from services import (
@@ -102,7 +105,7 @@ class DraftWorkout(BaseModel):
 
 
 class RoutineDraft(BaseModel):
-    workouts: list[DraftWorkout]  # same field name as RoutineIn, which the phone sends back
+    workouts: list[DraftWorkout]
 
 
 class WorkoutChatReply(BaseModel):
@@ -233,3 +236,122 @@ def run_tool(name: str, tool_input: dict, db: Session, user_id: int) -> str:
         # A service's own check, e.g. 'You already have a workout named "A"'.
         raise ToolError(str(error.detail)) from error
     return to_json(result)
+
+
+# ---------- The conversation ----------
+
+MAX_USER_TEXT = 500  # what the user types; the phone's input box has the same limit
+MAX_ASSISTANT_TEXT = 4000  # the model's replies are longer, and the phone sends them back as it got them
+
+
+class ChatTurn(BaseModel):
+    """One bubble of the chat, as the phone keeps it. Tool calls aren't kept: the draft carries what they found."""
+
+    role: Literal["user", "assistant"]
+    text: str = Field(pattern=r"\S", max_length=MAX_ASSISTANT_TEXT)
+
+    @model_validator(mode="after")
+    def user_text_is_short(self) -> "ChatTurn":
+        if self.role == "user" and len(self.text) > MAX_USER_TEXT:
+            raise ValueError(f"a message can be at most {MAX_USER_TEXT} characters")
+        return self
+
+
+class WorkoutChatReq(BaseModel):
+    """The whole conversation so far and the routine on screen: the server remembers nothing between messages."""
+
+    turns: list[ChatTurn] = Field(min_length=1, max_length=30)  # caps the cost of one conversation
+    draft: RoutineIn | None = None  # None until the assistant proposes a routine
+
+    @field_validator("turns")
+    @classmethod
+    def user_and_assistant_take_turns(cls, turns: list[ChatTurn]) -> list[ChatTurn]:
+        for i, turn in enumerate(turns):
+            expected = "user" if i % 2 == 0 else "assistant"
+            if turn.role != expected:
+                raise ValueError("turns must start with the user and alternate between user and assistant")
+        # Ending on the assistant would make Claude continue that reply instead of answering the user.
+        if turns[-1].role != "user":
+            raise ValueError("the last turn must be the user's new message")
+        return turns
+
+
+def draft_text(draft: RoutineDraft) -> str:
+    """The routine draft as readable lines with ids, e.g. "- A (workout_id 3): [12] Barbell Squat 3x6-8, ..."."""
+    lines = ["The routine on the user's screen now (not saved yet):"]
+    for workout in draft.workouts:
+        label = "new" if workout.workout_id is None else f"workout_id {workout.workout_id}"
+        exercises = ", ".join(
+            f"[{line.exercise.id}] {line.exercise.name} {line.sets}x{line.min_reps}-{line.max_reps}"
+            for line in workout.exercises
+        )
+        lines.append(f"- {workout.name} ({label}): {exercises}")
+    return "\n".join(lines)
+
+
+def to_messages(turns: list[ChatTurn], draft: RoutineDraft | None) -> list[dict]:
+    """The phone's turns in Claude's messages format.
+    The draft goes on the last user message only, so the model always sees the latest version and no stale ones.
+    """
+    messages = [{"role": turn.role, "content": turn.text} for turn in turns]
+    if draft is not None:
+        messages[-1]["content"] += "\n\n" + draft_text(draft)
+    return messages
+
+
+def system_prompt() -> str:
+    return (
+        "You are a friendly gym coach in a health app. You chat with the user to plan their workout routine, "
+        "and keep helping with questions and changes until they save it.\n\n"
+        "How to work:\n"
+        "- If you don't know the user's goal, days per week, equipment or experience, ask. "
+        "Ask one or two short questions at a time, not a long form.\n"
+        "- Call get_workouts before changing or adding to the routine, so you know what the user already has.\n"
+        "- Use only exercise ids that came from a tool. Never make up exercises or ids.\n"
+        "- Whenever the routine changes, call propose_routine with every workout the routine should have. "
+        "When nothing changes (a question, an explanation), answer in plain text.\n"
+        "- Keep replies short: the user reads them on a phone.\n\n"
+        "A good routine: every major muscle is trained during the week, compound lifts come first, "
+        "each workout has 4 to 8 exercises, and the sets and reps match the goal "
+        "(e.g. 3-5 x 4-6 for strength, 3-4 x 8-12 for muscle).\n\n"
+        "The app only stores the routine. It doesn't record sessions, so don't offer to track workouts, "
+        "weights or progress."
+    )
+
+
+def chat_workout(client: Anthropic, db: Session, user_id: int, messages: list[dict]) -> WorkoutChatReply:
+    """One assistant reply to the conversation in messages (from to_messages).
+    Each round, the model may call tools; it ends with plain text (draft unchanged) or a valid propose_routine.
+    """
+    for _ in range(MAX_ROUNDS):
+        resp = client.messages.create(
+            model="claude-haiku-5-5",
+            max_tokens=16000,
+            system=system_prompt(),
+            tools=TOOLS,
+            messages=messages,
+        )
+        if resp.stop_reason == "end_turn":
+            # A question or an explanation.
+            text = "".join(b.text for b in resp.content if b.type == "text")
+            return WorkoutChatReply(text=text, draft=None)  # the model didn't change the draft this turn
+        if resp.stop_reason != "tool_use":
+            # refusal or max_tokens
+            raise NoAnswer(f"The assistant stopped early ({resp.stop_reason}).")
+
+        messages.append({"role": "assistant", "content": resp.content})
+        results = []
+        for b in resp.content:
+            if b.type != "tool_use":
+                continue
+            try:
+                out = run_tool(b.name, b.input, db, user_id)
+                if b.name == "propose_routine":
+                    # A valid final answer
+                    return WorkoutChatReply.model_validate_json(out)
+                results.append({"type": "tool_result", "tool_use_id": b.id, "content": out})
+            except ToolError as e:  # only what the model can fix
+                results.append({"type": "tool_result", "tool_use_id": b.id, "content": str(e), "is_error": True})
+        messages.append({"role": "user", "content": results})
+
+    raise TooManyRounds(f"No answer after {MAX_ROUNDS} rounds of tool calls.")
