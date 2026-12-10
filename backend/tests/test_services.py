@@ -4,8 +4,22 @@ from decimal import Decimal
 import pytest
 from fastapi import HTTPException
 
-from models import AppUser, FoodItem, FoodSource, LogEntry, Recipe, RecipeComponent
-from services import calc_macros, get_frequent_foods, get_remaining_macros, search_foods
+from factories import add_exercise
+from models import AppUser, FoodItem, FoodSource, LogEntry, Recipe, RecipeComponent, Workout
+from schemas import WorkoutExerciseIn
+from services import (
+    calc_macros,
+    check_exercises,
+    check_name_free,
+    get_frequent_foods,
+    get_own_workout,
+    get_remaining_macros,
+    get_replacements,
+    like_escape,
+    list_workouts,
+    search_exercises,
+    search_foods,
+)
 
 DAY = date(2026, 11, 16)
 
@@ -173,3 +187,134 @@ def test_frequent_foods_ignores_other_users_and_old_entries(db, user, chicken, r
     foods = get_frequent_foods(db, user.id, DAY)
 
     assert [food.name for food in foods] == ["chicken breast"]
+
+
+# ---------- LIKE wildcards in searches ----------
+
+
+def test_like_escape_escapes_the_wildcards_and_the_escape_character():
+    # Purpose: % and _ become literal, and a typed backslash can't escape the next character.
+    assert like_escape(r"50%_a\b") == r"50\%\_a\\b"
+
+
+@pytest.mark.parametrize("query", ["%", "_", "\\"])
+def test_wildcards_typed_in_a_search_match_nothing_extra(db, user, query):
+    # Purpose: a typed % or _ used to be a wildcard, so "_" matched every name; now it matches only itself.
+    add_food(db, "chicken breast")
+    add_exercise(db, "Bench", "Bench Press", "chest")
+
+    assert search_foods(db, user.id, query) == []
+    assert search_exercises(db, query, None) == []
+
+
+def test_a_typed_percent_still_finds_a_name_that_has_one(db, user):
+    # Purpose: escaping keeps the character searchable, it doesn't just drop it.
+    add_food(db, "milk 3% fat")
+    add_food(db, "milk 1% fat")
+
+    assert [food.name for food in search_foods(db, user.id, "3%")] == ["milk 3% fat"]
+
+
+# ---------- Exercises ----------
+
+
+def test_search_exercises_needs_a_query_or_a_muscle(db):
+    # Purpose: the assistant's tool gets the same rule as the endpoint, so the whole library is never sent.
+    with pytest.raises(HTTPException) as error:
+        search_exercises(db, None, None)
+
+    assert error.value.status_code == 422
+
+
+def test_search_exercises_limit_keeps_the_best_matches(db):
+    # Purpose: the tool asks for fewer than the route's 50; `limit` cuts after ranking,
+    # so the names starting with the first word are the ones kept.
+    add_exercise(db, "Incline", "Incline Bench Press", "chest")
+    add_exercise(db, "Bench", "Bench Press", "chest")
+    add_exercise(db, "BenchDb", "Bench Press Dumbbell", "chest")
+
+    results = search_exercises(db, "bench", None, limit=2)
+
+    assert [exercise.name for exercise in results] == ["Bench Press", "Bench Press Dumbbell"]
+
+
+def test_replacements_limit(db):
+    # Purpose: `limit` is applied (the endpoint keeps its 15, the tool asks for fewer).
+    bench = add_exercise(db, "Bench", "Bench Press", "chest")
+    for i in range(5):
+        add_exercise(db, f"Chest{i}", f"Chest {i}", "chest")
+
+    assert len(get_replacements(db, bench.id, limit=3)) == 3
+
+
+def test_replacements_of_an_unknown_exercise_is_404(db):
+    # Purpose: an invented id gives an HTTPException, which the tool turns into an error for the model.
+    with pytest.raises(HTTPException) as error:
+        get_replacements(db, 999999)
+
+    assert error.value.status_code == 404
+
+
+def test_check_exercises_rejects_an_unknown_exercise(db):
+    # Purpose: a missing exercise is a clear 422, not a foreign key 500 at commit.
+    bench = add_exercise(db, "Bench", "Bench Press", "chest")
+    lines = [
+        WorkoutExerciseIn(exercise_id=bench.id, sets=3, min_reps=8, max_reps=12),
+        WorkoutExerciseIn(exercise_id=999999, sets=3, min_reps=8, max_reps=12),
+    ]
+
+    with pytest.raises(HTTPException) as error:
+        check_exercises(db, lines)
+
+    assert (error.value.status_code, error.value.detail) == (422, "Exercise 999999 not found")
+
+
+# ---------- Workouts ----------
+
+
+@pytest.fixture
+def other_user(db):
+    other = AppUser(email="other@example.com", username="other_user", password_hash="x")
+    db.add(other)
+    db.flush()
+    return other
+
+
+def add_workout(db, user_id, name):
+    workout = Workout(user_id=user_id, name=name)
+    db.add(workout)
+    db.flush()
+    return workout
+
+
+def test_list_workouts_only_yours_in_creation_order(db, user, other_user):
+    # Purpose: the tool shows the model only the user's own routine, A before B.
+    add_workout(db, user.id, "B-first")
+    add_workout(db, other_user.id, "Theirs")
+    add_workout(db, user.id, "A-second")
+
+    assert [workout.name for workout in list_workouts(db, user.id)] == ["B-first", "A-second"]
+
+
+def test_someone_elses_workout_is_404(db, user, other_user):
+    # Purpose: another user's workout looks the same as a missing one, so the model can't edit it.
+    theirs = add_workout(db, other_user.id, "A")
+
+    with pytest.raises(HTTPException) as error:
+        get_own_workout(db, user.id, theirs.id)
+
+    assert error.value.status_code == 404
+
+
+def test_check_name_free(db, user, other_user):
+    # Purpose: one of your names is taken (409), except by the workout being renamed;
+    # another user's names don't count.
+    mine = add_workout(db, user.id, "A")
+    add_workout(db, other_user.id, "B")
+
+    with pytest.raises(HTTPException) as error:
+        check_name_free(db, user.id, "A")
+    assert error.value.status_code == 409
+
+    check_name_free(db, user.id, "A", mine.id)  # renaming to its own name
+    check_name_free(db, user.id, "B")  # only another user has it

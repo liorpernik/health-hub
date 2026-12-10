@@ -2,24 +2,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from factories import add_exercise
 from models import AppUser, Exercise, Workout, WorkoutExercise
-
-
-def add_exercise(
-    db, source_id, name, muscle, mechanic="compound", equipment="barbell", secondary=(), category="strength"
-):
-    exercise = Exercise(
-        source_id=source_id,
-        name=name,
-        muscle=muscle,
-        mechanic=mechanic,
-        equipment=equipment,
-        secondary_muscles=list(secondary),
-        category=category,
-    )
-    db.add(exercise)
-    db.flush()
-    return exercise
 
 
 @pytest.fixture
@@ -534,3 +518,33 @@ def test_unique_index_backs_up_the_name_check(db, user):
 
     with pytest.raises(IntegrityError):
         db.flush()
+
+
+def skip_name_check(monkeypatch):
+    """Makes the endpoints skip check_name_free, as if another save of the same name ran between the
+    check and the commit (a double tap). Only the unique index is left to catch the clash."""
+    monkeypatch.setattr("main.check_name_free", lambda *args, **kwargs: None)
+
+
+def test_create_racing_a_same_name_save_is_409_not_500(client, monkeypatch, bench):
+    # Purpose: when two creates of "A" both pass the check, the second gets the usual 409, not a 500.
+    make_workout(client, "A", [line(bench)])
+    skip_name_check(monkeypatch)
+
+    response = client.post("/api/workouts", json={"name": "A", "exercises": [line(bench)]})
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == 'You already have a workout named "A"'
+
+
+def test_rename_racing_a_same_name_save_is_409_and_changes_nothing(client, monkeypatch, bench, row):
+    # Purpose: the same for a rename, and the rollback keeps the whole change out (the new exercises too).
+    make_workout(client, "A", [line(bench)])
+    b = make_workout(client, "B", [line(bench)])
+    skip_name_check(monkeypatch)
+
+    response = client.patch(f"/api/workouts/{b['id']}", json={"name": "A", "exercises": [line(row)]})
+
+    assert response.status_code == 409
+    after = client.get(f"/api/workouts/{b['id']}").json()
+    assert (after["name"], names(after)) == ("B", ["Bench Press"])

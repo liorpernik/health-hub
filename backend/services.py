@@ -2,11 +2,30 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from models import AppUser, FoodItem, LogEntry, Recipe
-from schemas import DayLog, FoodItemOut, Macros, RecipeOut, UserOut, line_macros, sum_macros
+from models import AppUser, Exercise, FoodItem, LogEntry, Recipe, Workout
+from schemas import (
+    DayLog,
+    ExerciseOut,
+    FoodItemOut,
+    Macros,
+    Muscle,
+    RecipeOut,
+    UserOut,
+    WorkoutExerciseIn,
+    WorkoutOut,
+    line_macros,
+    sum_macros,
+)
+
+
+def like_escape(text: str) -> str:
+    """`text` with LIKE's wildcards escaped, so a typed % or _ matches only itself. Use with escape="\\"."""
+    # The backslash first, or the ones added for % and _ would be escaped again.
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def get_day(db: Session, user_id: int, day: date) -> DayLog:
@@ -19,7 +38,7 @@ def search_foods(db: Session, user_id: int, query: str, limit: int = 50) -> list
     """Your foods and shared ones whose name has every word of `query`, best matches first."""
     # Every word must appear somewhere in the name, in any order:
     words = query.split()
-    word_matches = [FoodItem.name.ilike(f"%{word}%") for word in words]
+    word_matches = [FoodItem.name.ilike(f"%{like_escape(word)}%", escape="\\") for word in words]
     stmt = (
         select(FoodItem)
         .where(
@@ -28,7 +47,7 @@ def search_foods(db: Session, user_id: int, query: str, limit: int = 50) -> list
         )
         .order_by(
             FoodItem.user_id.is_(None),  # your own foods first (False sorts before True)
-            FoodItem.name.ilike(f"{words[0]}%").desc(),  # then names that start with the first word
+            FoodItem.name.ilike(f"{like_escape(words[0])}%", escape="\\").desc(),  # then names that start with the first word
             func.length(FoodItem.name),  # then shorter names: the plain food before its variants
             FoodItem.name,  # then alphabetical, so equal results keep a stable order
         )
@@ -84,3 +103,114 @@ def get_frequent_foods(db: Session, user_id: int, day: date, limit: int = 50) ->
         .limit(limit)
     )
     return [FoodItemOut.model_validate(food) for food in foods]
+
+
+# ---------- Exercises and workouts ----------
+
+
+def find_exercise(db: Session, exercise_id: int) -> Exercise:
+    """The exercise, or 404."""
+    exercise = db.get(Exercise, exercise_id)
+    if exercise is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    return exercise
+
+
+def search_exercises(db: Session, query: str | None, muscle: Muscle | None, limit: int = 50) -> list[ExerciseOut]:
+    """By name, by muscle, or both. At least one is needed, so the whole library is never sent at once."""
+    if query is None and muscle is None:
+        raise HTTPException(status_code=422, detail="Search by name, by muscle, or both")
+
+    stmt = select(Exercise)
+    if muscle is not None:
+        stmt = stmt.where(Exercise.muscle == muscle)
+
+    if query is not None:
+        # Every word must appear somewhere in the name, in any order:
+        words = query.split()
+        word_matches = [Exercise.name.ilike(f"%{like_escape(word)}%", escape="\\") for word in words]
+        stmt = stmt.where(*word_matches).order_by(
+            Exercise.name.ilike(f"{like_escape(words[0])}%", escape="\\").desc(),  # names that start with the first word
+            func.length(Exercise.name),  # then shorter names: the plain exercise before its variants
+        )
+    else:
+        # Browsing a muscle: what fits a routine first.
+        stmt = stmt.order_by(
+            (Exercise.category == "strength").desc(),  # strength before stretches, cardio and the rest
+            (Exercise.mechanic == "compound").desc().nulls_last(),  # then compound before isolation
+        )
+
+    # Then alphabetical, so equal results keep a stable order.
+    stmt = stmt.order_by(Exercise.name).limit(limit)
+    return [ExerciseOut.model_validate(exercise) for exercise in db.scalars(stmt)]
+
+
+def get_replacements(db: Session, exercise_id: int, limit: int = 15) -> list[ExerciseOut]:
+    """Exercises for the same muscle and category, the most similar first. 404 if the exercise doesn't exist."""
+    exercise = find_exercise(db, exercise_id)
+    stmt = (
+        select(Exercise)
+        .where(Exercise.muscle == exercise.muscle, Exercise.category == exercise.category, Exercise.id != exercise.id)
+        .order_by(
+            (Exercise.mechanic == exercise.mechanic).desc().nulls_last(),
+            Exercise.secondary_muscles.overlap(exercise.secondary_muscles).desc(),
+            Exercise.name.asc(),
+        )
+        .limit(limit)
+    )
+    return [ExerciseOut.model_validate(replacement) for replacement in db.scalars(stmt)]
+
+
+def list_workouts(db: Session, user_id: int) -> list[WorkoutOut]:
+    """Your workouts. Ids grow as workouts are created, so this is creation order (A before B)."""
+    stmt = select(Workout).where(Workout.user_id == user_id).order_by(Workout.id)
+    return [WorkoutOut.model_validate(workout) for workout in db.scalars(stmt)]
+
+
+def get_own_workout(db: Session, user_id: int, workout_id: int) -> Workout:
+    """The caller's workout, or 404."""
+    workout = db.get(Workout, workout_id)
+    if workout is None or workout.user_id != user_id:
+        raise HTTPException(status_code=404, detail="Workout not found")
+    return workout
+
+
+def check_exercises(db: Session, lines: list[WorkoutExerciseIn]) -> None:
+    """Raise 422 unless every line's exercise exists (otherwise the foreign key fails with a 500)."""
+    for line in lines:
+        if db.get(Exercise, line.exercise_id) is None:
+            raise HTTPException(status_code=422, detail=f"Exercise {line.exercise_id} not found")
+
+
+def check_name_free(db: Session, user_id: int, name: str, workout_id: int | None = None) -> None:
+    """Raise 409 if another of your workouts has this exact name. `workout_id` is the one being renamed."""
+    taken = db.scalar(
+        select(
+            exists().where(
+                Workout.user_id == user_id,
+                Workout.name == name,
+                Workout.id != workout_id,  # renaming a workout to its own name isn't a clash
+            )
+        )
+    )
+    if taken:
+        raise name_taken(name)
+
+
+def name_taken(name: str) -> HTTPException:
+    return HTTPException(status_code=409, detail=f'You already have a workout named "{name}"')
+
+
+def commit_workout(db: Session, name: str) -> None:
+    """Commit a created or changed workout. If its name was taken in the meantime, 409 like check_name_free.
+
+    Two saves at once (a double tap) can both pass check_name_free before either is saved; the unique
+    index then rejects the second. Any other database error is a real bug and raises as usual.
+    """
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        if error.orig.diag.constraint_name == "workout_user_name_unique_idx":  # psycopg's details of the error
+            raise name_taken(name) from error
+        raise

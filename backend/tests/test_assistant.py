@@ -1,6 +1,5 @@
 import json
 from datetime import date
-from types import SimpleNamespace
 
 import anthropic
 import httpx
@@ -20,6 +19,7 @@ from assistant import (
     run_tool,
     suggest_meal,
 )
+from fakes import FakeClaude, last_results, response, text, tool_use
 from main import app
 from models import FoodItem, FoodSource, LogEntry
 from schemas import Macros
@@ -149,43 +149,6 @@ def test_bad_input_is_a_tool_error(db, user, name, tool_input):
 
 
 # ---------- the loop (suggest_meal) with a fake client ----------
-
-
-class FakeClaude:
-    """Stands in for the Anthropic client: returns the scripted responses in order and records each request.
-
-    No test ever calls the real API, so the tests need no key and cost nothing.
-    """
-
-    def __init__(self, responses):
-        self.responses = list(responses)
-        self.calls = []
-        self.messages = SimpleNamespace(create=self.create)
-
-    def create(self, **kwargs):
-        # Copy the list: suggest_meal keeps appending to it after this call.
-        self.calls.append({**kwargs, "messages": list(kwargs["messages"])})
-        next_response = self.responses.pop(0)  # IndexError if the loop asks for more than the script has
-        if isinstance(next_response, Exception):
-            raise next_response  # e.g. Anthropic being down
-        return next_response
-
-
-def tool_use(name, tool_input, id="toolu_1"):
-    return SimpleNamespace(type="tool_use", id=id, name=name, input=tool_input)
-
-
-def text(words):
-    return SimpleNamespace(type="text", text=words)
-
-
-def response(stop_reason, *blocks):
-    return SimpleNamespace(stop_reason=stop_reason, content=list(blocks))
-
-
-def last_results(call):
-    """The tool_result blocks the loop sent in this request (always the last message)."""
-    return call["messages"][-1]["content"]
 
 
 def test_search_then_propose_returns_the_meal(db, user, chicken):

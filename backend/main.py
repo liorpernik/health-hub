@@ -18,7 +18,6 @@ from auth import create_access_token, get_current_user_id, hash_password, verify
 from db import get_db
 from models import (
     AppUser,
-    Exercise,
     FoodItem,
     FoodSource,
     LogEntry,
@@ -60,7 +59,22 @@ from schemas import (
     WorkoutUpdate,
     check_quantity,
 )
-from services import check_food, get_day, get_recipes, search_foods
+from services import (
+    check_exercises,
+    check_food,
+    check_name_free,
+    commit_workout,
+    find_exercise,
+    get_day,
+    get_own_workout,
+    get_recipes,
+    get_replacements,
+    search_foods,
+)
+
+# These two have the same names as their endpoints below, so they're imported under other names.
+from services import list_workouts as list_workouts_service
+from services import search_exercises as search_exercises_service
 
 app = FastAPI()
 SessionDep = Annotated[Session, Depends(get_db)]
@@ -521,36 +535,6 @@ def delete_log_entry(entry_id: int, db: SessionDep, user_id: CurrentUserId):
 # ---------- Exercises and workouts ----------
 
 
-def get_own_workout(db: Session, user_id: int, workout_id: int) -> Workout:
-    """The caller's workout, or 404."""
-    workout = db.get(Workout, workout_id)
-    if workout is None or workout.user_id != user_id:
-        raise HTTPException(status_code=404, detail="Workout not found")
-    return workout
-
-
-def check_exercises(db: Session, lines: list[WorkoutExerciseIn]) -> None:
-    """Raise 422 unless every line's exercise exists (otherwise the foreign key fails with a 500)."""
-    for line in lines:
-        if db.get(Exercise, line.exercise_id) is None:
-            raise HTTPException(status_code=422, detail=f"Exercise {line.exercise_id} not found")
-
-
-def check_name_free(db: Session, user_id: int, name: str, workout_id: int | None = None) -> None:
-    """Raise 409 if another of your workouts has this exact name. `workout_id` is the one being renamed."""
-    taken = db.scalar(
-        select(
-            exists().where(
-                Workout.user_id == user_id,
-                Workout.name == name,
-                Workout.id != workout_id,  # renaming a workout to its own name isn't a clash
-            )
-        )
-    )
-    if taken:
-        raise HTTPException(status_code=409, detail=f'You already have a workout named "{name}"')
-
-
 def to_lines(lines: list[WorkoutExerciseIn]) -> list[WorkoutExercise]:
     """The workout's rows, numbered 1..n in the order the client sent them."""
     return [WorkoutExercise(**line.model_dump(), position=position) for position, line in enumerate(lines, start=1)]
@@ -561,39 +545,12 @@ def search_exercises(
     db: SessionDep, query: Annotated[str | None, Query(pattern=r"\S")] = None, muscle: Muscle | None = None
 ):
     """By name, by muscle, or both. At least one is needed, so the whole library is never sent at once."""
-    if query is None and muscle is None:
-        raise HTTPException(status_code=422, detail="Search by name, by muscle, or both")
-
-    stmt = select(Exercise)
-    if muscle is not None:
-        stmt = stmt.where(Exercise.muscle == muscle)
-
-    if query is not None:
-        # Every word must appear somewhere in the name, in any order:
-        words = query.split()
-        word_matches = [Exercise.name.ilike(f"%{word}%") for word in words]
-        stmt = stmt.where(*word_matches).order_by(
-            Exercise.name.ilike(f"{words[0]}%").desc(),  # names that start with the first word
-            func.length(Exercise.name),  # then shorter names: the plain exercise before its variants
-        )
-    else:
-        # Browsing a muscle: what fits a routine first.
-        stmt = stmt.order_by(
-            (Exercise.category == "strength").desc(),  # strength before stretches, cardio and the rest
-            (Exercise.mechanic == "compound").desc().nulls_last(),  # then compound before isolation
-        )
-
-    # Then alphabetical, so equal results keep a stable order.
-    stmt = stmt.order_by(Exercise.name).limit(50)
-    return db.scalars(stmt).all()
+    return search_exercises_service(db, query, muscle)
 
 
 @app.get("/api/exercises/{exercise_id}", response_model=ExerciseOut, dependencies=[Depends(get_current_user_id)])
 def get_exercise(exercise_id: int, db: SessionDep):
-    exercise = db.get(Exercise, exercise_id)
-    if exercise is None:
-        raise HTTPException(status_code=404, detail="Exercise not found")
-    return exercise
+    return find_exercise(db, exercise_id)
 
 
 @app.get(
@@ -602,18 +559,7 @@ def get_exercise(exercise_id: int, db: SessionDep):
     dependencies=[Depends(get_current_user_id)],
 )
 def get_replacement_exercises(exercise_id: int, db: SessionDep):
-    exercise = get_exercise(exercise_id, db)
-    stmt = (
-        select(Exercise)
-        .where(Exercise.muscle == exercise.muscle, Exercise.category == exercise.category, Exercise.id != exercise.id)
-        .order_by(
-            (Exercise.mechanic == exercise.mechanic).desc().nulls_last(),
-            Exercise.secondary_muscles.overlap(exercise.secondary_muscles).desc(),
-            Exercise.name.asc(),
-        )
-        .limit(15)
-    )
-    return db.scalars(stmt).all()
+    return get_replacements(db, exercise_id)
 
 
 @app.get("/api/workouts/{workout_id}", response_model=WorkoutOut)
@@ -631,16 +577,14 @@ def create_workout(workout: WorkoutCreate, db: SessionDep, user_id: CurrentUserI
         exercises=to_lines(workout.exercises),
     )
     db.add(db_workout)
-    db.commit()
+    commit_workout(db, db_workout.name)
     db.refresh(db_workout)
     return db_workout
 
 
 @app.get("/api/workouts", response_model=list[WorkoutOut])
 def list_workouts(db: SessionDep, user_id: CurrentUserId):
-    # Ids grow as workouts are created, so this is creation order (A before B).
-    stmt = select(Workout).where(Workout.user_id == user_id).order_by(Workout.id)
-    return db.scalars(stmt).all()
+    return list_workouts_service(db, user_id)
 
 
 @app.delete("/api/workouts/{workout_id}", status_code=204)
@@ -656,12 +600,15 @@ def update_workout(workout_id: int, changes: WorkoutUpdate, db: SessionDep, user
     workout = get_own_workout(db, user_id, workout_id)
     if changes.name is not None:
         check_name_free(db, user_id, changes.name, workout.id)
-        workout.name = changes.name
     if changes.exercises is not None:
         check_exercises(db, changes.exercises)
         # Assigning a new list replaces it; delete-orphan removes the old rows.
         workout.exercises = to_lines(changes.exercises)
-    db.commit()
+    # The name is set last, after every query: a query flushes pending changes first (autoflush),
+    # so a taken name would fail there instead of in commit_workout, which turns it into a 409.
+    if changes.name is not None:
+        workout.name = changes.name
+    commit_workout(db, workout.name)
     return workout
 
 
