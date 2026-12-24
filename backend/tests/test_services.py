@@ -67,6 +67,49 @@ def test_search_foods_limit_keeps_the_best_matches(db, user):
     assert [food.name for food in results] == [mine.name, "rice"]
 
 
+def log(db, user_id, food, times):
+    """Log `food` `times` times, 100 g each."""
+    for _ in range(times):
+        db.add(LogEntry(user_id=user_id, day=DAY, slot="snack", food_item_id=food.id, amount_g=100))
+    db.flush()
+
+
+def test_search_puts_foods_you_log_most_first(db, user):
+    # Purpose: the bug from the manual test. Searching "banana" listed banana chips before the fresh
+    # banana you eat, because "shorter name first" decided. Your logging history now comes first.
+    chips = add_food(db, "banana, chips")  # shared, and shorter
+    fresh = add_food(db, "banana, fresh, peeled")
+    shake = add_food(db, "banana shake")
+    log(db, user.id, fresh, times=3)
+    log(db, user.id, shake, times=1)
+
+    results = search_foods(db, user.id, "banana")
+
+    assert [food.name for food in results] == [fresh.name, shake.name, chips.name]
+
+
+def test_search_ignores_what_other_users_log(db, user, other_user):
+    # Purpose: the count is per user. Someone else's favourite mustn't change your order.
+    chips = add_food(db, "banana, chips")
+    fresh = add_food(db, "banana, fresh, peeled")
+    log(db, other_user.id, fresh, times=5)
+
+    results = search_foods(db, user.id, "banana")
+
+    assert [food.name for food in results] == [chips.name, fresh.name]  # the old rule: shorter first
+
+
+def test_search_still_puts_your_own_foods_before_logged_shared_ones(db, user):
+    # Purpose: the new rule comes after "your own foods first", not before it.
+    shared = add_food(db, "banana, fresh, peeled")
+    mine = add_food(db, "banana bread", user_id=user.id)
+    log(db, user.id, shared, times=5)
+
+    results = search_foods(db, user.id, "banana")
+
+    assert [food.name for food in results] == [mine.name, shared.name]
+
+
 # ---------- get_remaining_macros ----------
 
 

@@ -35,18 +35,31 @@ def get_day(db: Session, user_id: int, day: date) -> DayLog:
 
 
 def search_foods(db: Session, user_id: int, query: str, limit: int = 50) -> list[FoodItemOut]:
-    """Your foods and shared ones whose name has every word of `query`, best matches first."""
+    """Your foods and shared ones whose name has every word of `query`, best matches first:
+    yours, then the ones you log most, then names starting with the query, then shorter names."""
     # Every word must appear somewhere in the name, in any order:
     words = query.split()
     word_matches = [FoodItem.name.ilike(f"%{like_escape(word)}%", escape="\\") for word in words]
+    # How many times you logged each food: one row per food, joined to the matches below.
+    times_logged = (
+        select(LogEntry.food_item_id, func.count().label("count"))
+        .where(LogEntry.user_id == user_id, LogEntry.food_item_id.is_not(None))
+        .group_by(LogEntry.food_item_id)
+        .subquery()
+    )
     stmt = (
         select(FoodItem)
+        # Outer join: foods you never logged stay in the results, with no count.
+        .outerjoin(times_logged, times_logged.c.food_item_id == FoodItem.id)
         .where(
             or_(FoodItem.user_id == user_id, FoodItem.user_id.is_(None)),  # yours or shared
             *word_matches,
         )
         .order_by(
             FoodItem.user_id.is_(None),  # your own foods first (False sorts before True)
+            # Then the ones you log most. Shared names like "בננה, טריה" aren't the shortest,
+            # so without this, banana chips came before the fresh banana you eat.
+            func.coalesce(times_logged.c.count, 0).desc(),
             FoodItem.name.ilike(
                 f"{like_escape(words[0])}%", escape="\\"
             ).desc(),  # then names that start with the first word
