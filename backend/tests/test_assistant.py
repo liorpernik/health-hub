@@ -225,6 +225,15 @@ def test_words_only_answer_has_no_items(db, user):
     assert (meal.text, meal.items, meal.macros) == ("You're over your fat target, so skip the snack.", [], None)
 
 
+def test_bold_marks_are_removed_from_the_reply(db, user):
+    # Purpose: ** marks are removed from the reply, since the app shows plain text.
+    fake = FakeClaude([response("end_turn", text("**Skip** the snack."))])
+
+    meal = suggest_meal(fake, db, user.id, "snack?", DAY)
+
+    assert meal.text == "Skip the snack."
+
+
 @pytest.mark.parametrize("stop_reason", ["max_tokens", "refusal"])
 def test_early_stop_is_no_answer(db, user, stop_reason):
     # Purpose: cut-off or refused text is never passed on as if it were a suggestion.

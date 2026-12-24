@@ -5,7 +5,7 @@ from typing import Annotated
 
 from anthropic import Anthropic
 from fastapi import HTTPException
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from schemas import Macros, Slot
@@ -79,8 +79,17 @@ class SuggestedItem(BaseModel):
     per_100g: Macros
 
 
+def without_bold(text: str) -> str:
+    """Remove ** from a reply: the app shows plain text, and the prompt rule sometimes slips."""
+    return text.replace("**", "")
+
+
+# A reply's text, as the app shows it (both assistants).
+ReplyText = Annotated[str, AfterValidator(without_bold)]
+
+
 class MealSuggestion(BaseModel):
-    text: str
+    text: ReplyText
     items: list[SuggestedItem]  # empty when the model answered in words only
     macros: Macros | None  # the whole meal's total, from calc_macros; None when there are no items
 

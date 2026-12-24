@@ -9,6 +9,7 @@ from assistant import (
     MAX_ROUNDS,
     NoAnswer,
     NoInput,
+    ReplyText,
     TooManyRounds,
     ToolError,
     reply_language,
@@ -122,7 +123,7 @@ class RoutineDraft(BaseModel):
 
 
 class WorkoutChatReply(BaseModel):
-    text: str
+    text: ReplyText  # without ** marks
     draft: RoutineDraft | None  # None: the draft didn't change this turn (e.g. the model asked a question)
 
 

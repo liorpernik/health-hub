@@ -666,6 +666,13 @@ def test_a_text_reply_has_no_draft(client):
     assert send(client).json() == {"text": "How many days a week?", "draft": None}
 
 
+def test_bold_marks_are_removed_from_the_reply(client):
+    # Purpose: ** marks are removed from the reply, since the app shows plain text.
+    use_fake_claude(response("end_turn", text("- **Quads:** covered twice a week")))
+
+    assert send(client).json()["text"] == "- Quads: covered twice a week"
+
+
 def test_the_whole_conversation_and_the_draft_reach_claude(client, squat):
     # Purpose: the server remembers nothing, so every turn and the routine on screen must reach the model.
     fake = use_fake_claude(response("end_turn", text("Done.")))
