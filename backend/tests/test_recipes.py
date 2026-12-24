@@ -1,6 +1,12 @@
-import pytest
+import importlib.util
+from pathlib import Path
 
-from models import AppUser, FoodItem, Recipe
+import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import func, select
+
+from models import AppUser, FoodItem, Recipe, RecipeComponent
 
 EGG = {"name": "egg", "kcal_100g": 143, "protein_100g": 12.6, "carbs_100g": 0.7, "fat_100g": 9.5}
 RICE = {"name": "rice", "kcal_100g": 130, "protein_100g": 2.7, "carbs_100g": 28, "fat_100g": 0.3}
@@ -278,9 +284,20 @@ def test_update_recipe_name_keeps_components(client, foods):
     assert len(body["components"]) == 2
 
 
-def test_delete_recipe_archives_it(client, foods):
-    # Purpose: delete hides the recipe from the list but keeps it readable for old logs.
+def log_recipe(client, recipe_id):
+    """Log one portion of the recipe; returns the log entry's id."""
+    response = client.post(
+        "/api/log", json={"day": "2026-12-24", "slot": "lunch", "recipe_id": recipe_id, "servings": 1}
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def test_delete_logged_recipe_archives_it(client, foods):
+    # Purpose: a logged day calculates its totals from the recipe, so delete only hides it:
+    # it leaves the list but stays readable for that day.
     soup = make_recipe(client, "soup", foods)
+    log_recipe(client, soup)
 
     response = client.delete(f"/api/recipes/{soup}")
 
@@ -290,9 +307,152 @@ def test_delete_recipe_archives_it(client, foods):
     assert client.delete(f"/api/recipes/{soup}").status_code == 404  # already archived
 
 
+def test_delete_recipe_inside_another_is_archived(client, foods, rice):
+    # Purpose: the outer recipe needs the inner one for its totals, so the inner one is kept too.
+    soup = make_recipe(client, "soup", foods)
+    make_recipe(client, "lunch", [{"component_recipe_id": soup, "servings": 1}, rice])
+
+    client.delete(f"/api/recipes/{soup}")
+
+    assert client.get(f"/api/recipes/{soup}").status_code == 200
+
+
+def test_delete_unused_recipe_deletes_it(client, db, foods):
+    # Purpose: a recipe no day or recipe uses leaves nothing behind, not even its components.
+    soup = make_recipe(client, "soup", foods)
+
+    response = client.delete(f"/api/recipes/{soup}")
+
+    assert response.status_code == 204
+    assert db.get(Recipe, soup) is None
+    assert db.scalar(select(func.count()).where(RecipeComponent.recipe_id == soup)) == 0
+
+
+def test_food_from_a_deleted_unused_recipe_can_be_deleted(client, foods, egg_id):
+    # Purpose: the bug from the manual test. A food used only in a deleted recipe stayed blocked
+    # ("used in a recipe") for good, because the recipe was archived, not deleted.
+    soup = make_recipe(client, "soup", foods)
+    client.delete(f"/api/recipes/{soup}")
+
+    assert client.delete(f"/api/foods/{egg_id}").status_code == 204
+
+
+def test_food_in_an_archived_recipe_still_cant_be_deleted(client, foods, egg_id):
+    # Purpose: the archived recipe still needs its foods for the day it was logged.
+    soup = make_recipe(client, "soup", foods)
+    log_recipe(client, soup)
+    client.delete(f"/api/recipes/{soup}")
+
+    assert client.delete(f"/api/foods/{egg_id}").status_code == 409
+
+
+def test_deleting_the_last_log_entry_deletes_the_archived_recipe(client, foods, egg_id):
+    # Purpose: the bug from the manual test, by another route. Log a recipe, delete it (archived,
+    # because it's logged), then delete the log entry: the archived recipe is now unused, and kept
+    # it would hold its foods forever. It's deleted, and so the food can be deleted.
+    soup = make_recipe(client, "soup", foods)
+    entry = log_recipe(client, soup)
+    client.delete(f"/api/recipes/{soup}")
+
+    assert client.delete(f"/api/log/{entry}").status_code == 204
+
+    assert client.get(f"/api/recipes/{soup}").status_code == 404
+    assert client.delete(f"/api/foods/{egg_id}").status_code == 204
+
+
+def test_archived_recipe_stays_while_another_entry_uses_it(client, foods):
+    # Purpose: only the last use frees it; a second logged day still needs it.
+    soup = make_recipe(client, "soup", foods)
+    first = log_recipe(client, soup)
+    log_recipe(client, soup)
+    client.delete(f"/api/recipes/{soup}")
+
+    client.delete(f"/api/log/{first}")
+
+    assert client.get(f"/api/recipes/{soup}").status_code == 200
+
+
+def test_deleting_a_log_entry_keeps_a_recipe_that_isnt_archived(client, foods):
+    # Purpose: the cleanup is only for archived recipes; a recipe in your list stays in it.
+    soup = make_recipe(client, "soup", foods)
+    entry = log_recipe(client, soup)
+
+    client.delete(f"/api/log/{entry}")
+
+    assert [recipe["id"] for recipe in client.get("/api/recipes").json()] == [soup]
+
+
+def test_deleting_the_outer_recipe_deletes_an_archived_inner_one(client, foods, rice):
+    # Purpose: the inner recipe was archived only because the outer one used it. When the unused
+    # outer recipe is deleted, nothing needs the inner one any more.
+    soup = make_recipe(client, "soup", foods)
+    lunch = make_recipe(client, "lunch", [{"component_recipe_id": soup, "servings": 1}, rice])
+    client.delete(f"/api/recipes/{soup}")  # archived: lunch uses it
+
+    client.delete(f"/api/recipes/{lunch}")  # unused: deleted
+
+    assert client.get(f"/api/recipes/{lunch}").status_code == 404
+    assert client.get(f"/api/recipes/{soup}").status_code == 404
+
+
+def test_deleting_the_log_entry_also_deletes_an_archived_inner_recipe(client, foods, rice):
+    # Purpose: the review's finding. Soup is archived because lunch uses it; lunch is archived because
+    # it's logged. Deleting the log entry deletes lunch, and then nothing needs soup either.
+    soup = make_recipe(client, "soup", foods)
+    lunch = make_recipe(client, "lunch", [{"component_recipe_id": soup, "servings": 1}, rice])
+    client.delete(f"/api/recipes/{soup}")  # archived: lunch uses it
+    entry = log_recipe(client, lunch)
+    client.delete(f"/api/recipes/{lunch}")  # archived: it's logged
+
+    client.delete(f"/api/log/{entry}")
+
+    assert client.get(f"/api/recipes/{lunch}").status_code == 404
+    assert client.get(f"/api/recipes/{soup}").status_code == 404
+
+
+def test_taking_an_archived_recipe_out_of_another_deletes_it(client, foods, egg_id, rice):
+    # Purpose: the review's finding. Editing lunch to drop the archived soup leaves soup unused;
+    # kept, it would block its foods forever.
+    soup = make_recipe(client, "soup", foods)
+    lunch = make_recipe(client, "lunch", [{"component_recipe_id": soup, "servings": 1}, rice])
+    client.delete(f"/api/recipes/{soup}")  # archived: lunch uses it
+
+    response = client.patch(
+        f"/api/recipes/{lunch}", json={"components": [rice, {"food_item_id": egg_id, "amount_g": 50}]}
+    )
+
+    assert response.status_code == 200, response.text
+    assert client.get(f"/api/recipes/{soup}").status_code == 404
+
+
+def test_taking_out_a_recipe_that_isnt_archived_keeps_it(client, foods, egg_id, rice):
+    # Purpose: the clean-up is only for archived recipes; one still in your list stays.
+    soup = make_recipe(client, "soup", foods)
+    lunch = make_recipe(client, "lunch", [{"component_recipe_id": soup, "servings": 1}, rice])
+
+    client.patch(f"/api/recipes/{lunch}", json={"components": [rice, {"food_item_id": egg_id, "amount_g": 50}]})
+
+    assert [recipe["id"] for recipe in client.get("/api/recipes").json()] == [lunch, soup]
+
+
+def test_recipe_can_keep_an_inner_recipe_that_was_archived(client, foods, egg_id, rice):
+    # Purpose: the review's finding. Lunch already contains soup, so editing lunch may keep it,
+    # even though soup was archived since. Before, any edit had to drop soup (422).
+    soup = make_recipe(client, "soup", foods)
+    lunch = make_recipe(client, "lunch", [{"component_recipe_id": soup, "servings": 1}, rice])
+    client.delete(f"/api/recipes/{soup}")  # archived: lunch uses it
+    components = [{"component_recipe_id": soup, "servings": 2}, rice, {"food_item_id": egg_id, "amount_g": 50}]
+
+    response = client.patch(f"/api/recipes/{lunch}", json={"components": components})
+
+    assert response.status_code == 200, response.text
+    assert client.get(f"/api/recipes/{soup}").status_code == 200
+
+
 def test_archived_recipe_cant_be_used(client, foods, rice):
     # Purpose: archived recipes don't appear as options for new recipes.
     soup = make_recipe(client, "soup", foods)
+    log_recipe(client, soup)  # logged, so delete archives it
     client.delete(f"/api/recipes/{soup}")
 
     response = client.post("/api/recipes", json={"name": "lunch", "components": [{"component_recipe_id": soup, "servings": 1}, rice]})
@@ -385,3 +545,37 @@ def test_search_puts_your_own_foods_first(client, db):
     response = client.get("/api/foods/search", params={"query": "חלב"})
 
     assert [food["name"] for food in response.json()] == [mine["name"], "חלב"]
+
+
+def run_migration(db, filename):
+    """Run one migration's upgrade() on the test session's connection, as Alembic would."""
+    path = Path(__file__).parent.parent / "migrations" / "versions" / filename
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    with Operations.context(MigrationContext.configure(db.connection())):
+        migration.upgrade()
+    db.expire_all()  # the rows changed behind the session's back
+
+
+def test_migration_deletes_only_archived_recipes_nothing_uses(client, db, foods, rice):
+    # Purpose: the migration deletes data for good, and CI only runs it on an empty database. Recipes
+    # archived by the old code, in every case: only the unused ones go, an inner one with its outer.
+    logged = make_recipe(client, "logged", foods)
+    log_recipe(client, logged)
+    used_inside = make_recipe(client, "used inside", foods)
+    make_recipe(client, "lunch", [{"component_recipe_id": used_inside, "servings": 1}, rice])
+    unused = make_recipe(client, "unused", foods)
+    inner = make_recipe(client, "inner", foods)
+    outer = make_recipe(client, "outer", [{"component_recipe_id": inner, "servings": 1}, rice])
+    in_list = make_recipe(client, "in the list", foods)
+    for recipe_id in [logged, used_inside, unused, inner, outer]:
+        db.get(Recipe, recipe_id).archived_at = func.now()  # archived the old way, without the API
+    db.flush()
+
+    run_migration(db, "5d1e7c0a9b42_delete_unused_archived_recipes.py")
+
+    remaining = set(db.scalars(select(Recipe.id)))
+    assert {logged, used_inside, in_list} <= remaining  # still needed, or not archived
+    assert not {unused, inner, outer} & remaining  # unused, and inner once outer is gone
+    assert db.scalar(select(func.count()).where(RecipeComponent.recipe_id.in_([unused, inner, outer]))) == 0

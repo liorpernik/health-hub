@@ -242,12 +242,17 @@ def check_components(
     db: Session, user_id: int, components: list[RecipeComponentIn], recipe: Recipe | None = None
 ) -> None:
     """Raise 422 unless every component may be used. `recipe` is the one being edited (PATCH)."""
+    # Recipes already inside the edited one may stay, even if archived since: it's still using them.
+    current_ids = {line.component_recipe_id for line in recipe.components} if recipe is not None else set()
     for component in components:
         if component.food_item_id is not None:
             check_food(db, user_id, component.food_item_id, component.servings)
             continue
 
-        sub_recipe = check_recipe(db, user_id, component.component_recipe_id)
+        if component.component_recipe_id in current_ids:
+            sub_recipe = db.get(Recipe, component.component_recipe_id)
+        else:
+            sub_recipe = check_recipe(db, user_id, component.component_recipe_id)
         if recipe is not None and sub_recipe.id == recipe.id:
             raise HTTPException(status_code=422, detail="A recipe can't contain itself")
         # Rule A: one level only, so a recipe used as a component can't contain recipes itself.
@@ -314,19 +319,60 @@ def update_recipe(recipe_id: int, changes: RecipeUpdate, db: SessionDep, user_id
 
     if changes.components is not None:
         check_components(db, user_id, changes.components, recipe)
+        old_nested_ids = nested_recipe_ids(recipe)
         # Assigning a new list replaces it; delete-orphan removes the old rows.
         recipe.components = [RecipeComponent(**component.model_dump()) for component in changes.components]
+        db.flush()  # the old rows are gone, so a recipe taken out may now be unused
+        for nested_id in old_nested_ids - nested_recipe_ids(recipe):
+            delete_if_archived_and_unused(db, nested_id)
 
     db.commit()
     db.refresh(recipe)
     return recipe
 
 
+def recipe_in_use(db: Session, recipe_id: int) -> bool:
+    """Whether a log entry or another recipe points at this recipe.
+    Totals are calculated, never stored, so those need it to work out their numbers."""
+    return db.scalar(
+        select(
+            exists().where(LogEntry.recipe_id == recipe_id)
+            | exists().where(RecipeComponent.component_recipe_id == recipe_id)
+        )
+    )
+
+
+def nested_recipe_ids(recipe: Recipe) -> set[int]:
+    """The ids of the recipes inside this one."""
+    return {line.component_recipe_id for line in recipe.components if line.component_recipe_id is not None}
+
+
+def delete_for_real(db: Session, recipe: Recipe) -> None:
+    """Delete an unused recipe with its components (cascade), so its foods can be deleted again too.
+    An archived recipe inside it may have been kept only for it, so that one is checked next."""
+    nested_ids = nested_recipe_ids(recipe)
+    db.delete(recipe)
+    db.flush()  # the components are gone, so the nested recipes may now be unused
+    for nested_id in nested_ids:
+        delete_if_archived_and_unused(db, nested_id)
+
+
+def delete_if_archived_and_unused(db: Session, recipe_id: int) -> None:
+    """An archived recipe was kept only for what used it. Once nothing does, delete it for real,
+    or it would hold on to its foods forever (they could never be deleted)."""
+    recipe = db.get(Recipe, recipe_id)
+    if recipe is not None and recipe.archived_at is not None and not recipe_in_use(db, recipe_id):
+        delete_for_real(db, recipe)
+
+
 @app.delete("/api/recipes/{recipe_id}", status_code=204)
 def delete_recipe(recipe_id: int, db: SessionDep, user_id: CurrentUserId):
-    # Archive instead of deleting, so past log entries and recipes that use it stay correct.
     recipe = get_own_recipe(db, user_id, recipe_id)
-    recipe.archived_at = func.now()
+    if recipe_in_use(db, recipe_id):
+        # Archive: it leaves the list but stays readable for what uses it.
+        recipe.archived_at = func.now()
+    else:
+        delete_for_real(db, recipe)
     db.commit()
 
 
@@ -529,7 +575,11 @@ def update_log_entry(entry_id: int, changes: LogEntryUpdate, db: SessionDep, use
 def delete_log_entry(entry_id: int, db: SessionDep, user_id: CurrentUserId):
     # A real delete: nothing points at a log entry.
     entry = get_own_entry(db, user_id, entry_id)
+    recipe_id = entry.recipe_id
     db.delete(entry)
+    if recipe_id is not None:
+        db.flush()  # the entry is gone, so its recipe may now be unused
+        delete_if_archived_and_unused(db, recipe_id)
     db.commit()
 
 
