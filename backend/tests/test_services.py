@@ -75,8 +75,7 @@ def log(db, user_id, food, times):
 
 
 def test_search_puts_foods_you_log_most_first(db, user):
-    # Purpose: the bug from the manual test. Searching "banana" listed banana chips before the fresh
-    # banana you eat, because "shorter name first" decided. Your logging history now comes first.
+    # Purpose: foods you log most come before shorter names (fresh banana before banana chips).
     chips = add_food(db, "banana, chips")  # shared, and shorter
     fresh = add_food(db, "banana, fresh, peeled")
     shake = add_food(db, "banana shake")

@@ -365,9 +365,7 @@ def test_first_message_without_previous_is_the_request_and_the_language():
 
 
 def test_first_message_sets_the_latest_feedback_apart_from_the_done_ones():
-    # Purpose: the bug from the manual test. With every change listed alike, the model applied
-    # "less rice" again on each turn (200 g of rice became 45 g). Older changes are marked as already
-    # in the meal on screen, and only the latest one is to be applied.
+    # Purpose: only the latest change is to be applied; earlier ones are marked as already in the meal.
     body = MealRequest(
         request="dinner ideas?",
         day=DAY,
@@ -422,29 +420,26 @@ def test_first_message_keeps_feedback_without_previous():
     ],
 )
 def test_reply_language_is_hebrew_when_the_text_has_hebrew(text, language):
-    # Purpose: the reply language is decided in code, because the prompt rule alone didn't hold.
+    # Purpose: Hebrew if the text has a Hebrew letter, otherwise English.
     assert reply_language([text]) == language
 
 
 @pytest.mark.parametrize("answer", ["500", "200g", "3!"])
 def test_a_message_with_only_numbers_keeps_the_earlier_language(answer):
-    # Purpose: the review's finding. A Hebrew chat answered with '500' switched to English, because
-    # only the latest message counted. A message with no words now leaves it to the one before.
+    # Purpose: a message with no words ('500') leaves the language to the message before it.
     assert reply_language([answer, "ארוחת ערב עשירה בחלבון"]) == "Hebrew"
     assert reply_language([answer, "a high protein dinner"]) == "English"
 
 
 def test_first_message_keeps_hebrew_when_the_feedback_is_a_number():
-    # Purpose: the same, through the meal assistant's message: the request decides when the
-    # only feedback is a number.
+    # Purpose: when the only feedback is a number, the request sets the language.
     body = MealRequest(request="ארוחת ערב עשירה בחלבון", day=DAY, feedback=["500"])
 
     assert first_message(body).endswith("Reply in Hebrew.")
 
 
 def test_first_message_answers_in_the_latest_messages_language():
-    # Purpose: the bug from the manual test. An English "add an omelette" after a Hebrew request got
-    # a Hebrew reply. The latest feedback decides, not the request.
+    # Purpose: the latest feedback sets the language, not the request.
     body = MealRequest(request="ארוחת בוקר בלי ביצים", day=DAY, previous=CHICKEN_AND_RICE, feedback=["add an omelette"])
 
     assert first_message(body).endswith("Reply in English.")

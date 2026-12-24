@@ -329,8 +329,7 @@ def test_delete_unused_recipe_deletes_it(client, db, foods):
 
 
 def test_food_from_a_deleted_unused_recipe_can_be_deleted(client, foods, egg_id):
-    # Purpose: the bug from the manual test. A food used only in a deleted recipe stayed blocked
-    # ("used in a recipe") for good, because the recipe was archived, not deleted.
+    # Purpose: a food used only in a deleted, unused recipe can be deleted.
     soup = make_recipe(client, "soup", foods)
     client.delete(f"/api/recipes/{soup}")
 
@@ -347,9 +346,7 @@ def test_food_in_an_archived_recipe_still_cant_be_deleted(client, foods, egg_id)
 
 
 def test_deleting_the_last_log_entry_deletes_the_archived_recipe(client, foods, egg_id):
-    # Purpose: the bug from the manual test, by another route. Log a recipe, delete it (archived,
-    # because it's logged), then delete the log entry: the archived recipe is now unused, and kept
-    # it would hold its foods forever. It's deleted, and so the food can be deleted.
+    # Purpose: deleting the last log entry of an archived recipe deletes the recipe, freeing its foods.
     soup = make_recipe(client, "soup", foods)
     entry = log_recipe(client, soup)
     client.delete(f"/api/recipes/{soup}")
@@ -383,8 +380,7 @@ def test_deleting_a_log_entry_keeps_a_recipe_that_isnt_archived(client, foods):
 
 
 def test_deleting_the_outer_recipe_deletes_an_archived_inner_one(client, foods, rice):
-    # Purpose: the inner recipe was archived only because the outer one used it. When the unused
-    # outer recipe is deleted, nothing needs the inner one any more.
+    # Purpose: deleting an unused outer recipe also deletes its archived inner one.
     soup = make_recipe(client, "soup", foods)
     lunch = make_recipe(client, "lunch", [{"component_recipe_id": soup, "servings": 1}, rice])
     client.delete(f"/api/recipes/{soup}")  # archived: lunch uses it
@@ -396,8 +392,7 @@ def test_deleting_the_outer_recipe_deletes_an_archived_inner_one(client, foods, 
 
 
 def test_deleting_the_log_entry_also_deletes_an_archived_inner_recipe(client, foods, rice):
-    # Purpose: the review's finding. Soup is archived because lunch uses it; lunch is archived because
-    # it's logged. Deleting the log entry deletes lunch, and then nothing needs soup either.
+    # Purpose: deleting the log entry deletes the archived outer recipe, then its archived inner one.
     soup = make_recipe(client, "soup", foods)
     lunch = make_recipe(client, "lunch", [{"component_recipe_id": soup, "servings": 1}, rice])
     client.delete(f"/api/recipes/{soup}")  # archived: lunch uses it
@@ -411,8 +406,7 @@ def test_deleting_the_log_entry_also_deletes_an_archived_inner_recipe(client, fo
 
 
 def test_taking_an_archived_recipe_out_of_another_deletes_it(client, foods, egg_id, rice):
-    # Purpose: the review's finding. Editing lunch to drop the archived soup leaves soup unused;
-    # kept, it would block its foods forever.
+    # Purpose: an archived recipe taken out of another one, and used nowhere else, is deleted.
     soup = make_recipe(client, "soup", foods)
     lunch = make_recipe(client, "lunch", [{"component_recipe_id": soup, "servings": 1}, rice])
     client.delete(f"/api/recipes/{soup}")  # archived: lunch uses it
@@ -436,8 +430,7 @@ def test_taking_out_a_recipe_that_isnt_archived_keeps_it(client, foods, egg_id, 
 
 
 def test_recipe_can_keep_an_inner_recipe_that_was_archived(client, foods, egg_id, rice):
-    # Purpose: the review's finding. Lunch already contains soup, so editing lunch may keep it,
-    # even though soup was archived since. Before, any edit had to drop soup (422).
+    # Purpose: an edit may keep an inner recipe that was archived after it was added.
     soup = make_recipe(client, "soup", foods)
     lunch = make_recipe(client, "lunch", [{"component_recipe_id": soup, "servings": 1}, rice])
     client.delete(f"/api/recipes/{soup}")  # archived: lunch uses it
@@ -559,8 +552,7 @@ def run_migration(db, filename):
 
 
 def test_migration_deletes_only_archived_recipes_nothing_uses(client, db, foods, rice):
-    # Purpose: the migration deletes data for good, and CI only runs it on an empty database. Recipes
-    # archived by the old code, in every case: only the unused ones go, an inner one with its outer.
+    # Purpose: the migration deletes only archived recipes nothing uses, and an inner one with its outer.
     logged = make_recipe(client, "logged", foods)
     log_recipe(client, logged)
     used_inside = make_recipe(client, "used inside", foods)

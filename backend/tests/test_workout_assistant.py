@@ -409,8 +409,7 @@ def test_turns_become_claude_messages_in_order():
 
 
 def test_the_last_message_decides_the_reply_language():
-    # Purpose: the bug from the manual test. A Hebrew question got an English reply after English
-    # turns. The language comes from the user's last message, not the earlier ones.
+    # Purpose: the user's last message sets the language, not earlier turns.
     body = WorkoutChatReq.model_validate(
         {
             "turns": [
@@ -428,8 +427,7 @@ def test_the_last_message_decides_the_reply_language():
 
 
 def test_a_number_answer_keeps_the_language_of_the_chat():
-    # Purpose: the review's finding. The assistant asks how many days, the user answers '3', and the
-    # reply switched to English. A message with no words leaves the language to the user's earlier one.
+    # Purpose: an answer with no words ('3') keeps the language of the user's earlier message.
     body = WorkoutChatReq.model_validate(
         {
             "turns": [
