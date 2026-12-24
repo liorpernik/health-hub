@@ -45,7 +45,10 @@ class LimitInput(BaseModel):
 class SearchFoodsInput(LimitInput):
     query: str = Field(
         pattern=r"\S",  # at least one non-space character, or there are no words to search
-        description="One or more words from the food's name, e.g. 'greek yogurt'.",
+        description=(
+            "One food, usually in Hebrew, usually one word: 'מלפפון', 'יוגורט', 'שמן זית'. "
+            "Not a dish ('סלט ירקות') and not a list. For several foods, make several calls."
+        ),
     )
 
 
@@ -59,7 +62,11 @@ class CalcMacrosInput(BaseModel):
 
 
 class ProposeMealInput(CalcMacrosInput):
-    text: str = Field(pattern=r"\S", description="One or two sentences for the user on why this meal fits.")
+    text: str = Field(
+        pattern=r"\S",
+        description="One or two sentences for the user on why this meal fits. Name only foods in items, "
+        "and say something changed only if it did.",
+    )
 
 
 # ---------- The request and answer ----------
@@ -103,15 +110,13 @@ TOOLS = [
     ),
     tool(
         "search_foods",
-        "Search the user's own foods and shared foods by name. A food matches only if "
-        "its name has every word of the query, in any order. The user's own foods come "
-        "first, then names starting with the first word, then shorter names. "
-        "Food names are in Hebrew (most come from the Israeli Ministry of Health database), so always "
-        "search in Hebrew, e.g. 'חזה עוף' for chicken breast, 'ביצה' for egg, 'יוגורט' for yogurt. "
-        "Use two specific words when you can; names often include the cut, the cooking method and a "
-        "brand, so read them before picking one. If nothing matches, try other or fewer words before "
-        "deciding a food isn't available. "
-        "Use this to find a food_id before calling calc_macros.",
+        "Search the user's own foods and shared foods by name, to find a food_id before calling "
+        "calc_macros. A food matches only if its name has every word of the query, in any order, so "
+        "fewer words find more. The user's own foods come first, then names starting with the first "
+        "word, then shorter names. Names often include the cut, the cooking method and a brand, so read "
+        "the results before picking one. If there are too many results, add a word (e.g. 'חזה עוף'). "
+        "If nothing is found, search again with one shorter word. Say a food is missing only after a "
+        "second search also finds nothing.",
         SearchFoodsInput,
     ),
     tool(
@@ -216,31 +221,76 @@ class TooManyRounds(Exception):
 
 
 def system_prompt(day: date) -> str:
-    # Built per request, because the day comes from the request (the user's own "today").
-    # Three parts: what a good meal is, how to work, and how to answer. Without the first, the model
-    # optimizes the numbers alone (e.g. chicken with cottage cheese, ~1000 kcal in one meal).
+    """The meal assistant's system prompt, for the user's own "today" (it comes with each request).
+
+    The "good meal" rules matter most: without them the model optimizes the numbers alone
+    (e.g. chicken with cottage cheese, ~1000 kcal in one meal). The other rules come from manual tests.
+    """
     return (
-        f"Today is {day}. You suggest one meal for the user, from foods in their food database.\n\n"
-        "A good meal:\n"
-        "- Is something people in Israel actually eat together: usually a protein, a carb or bread, and "
-        "vegetables, with foods that go together (e.g. chicken, rice and salad; eggs, bread and cottage "
-        "cheese; tuna in a pita; yogurt with granola and fruit). Never combine foods just to hit the numbers.\n"
+        f"Today is {day}. You suggest one meal at a time for the user, from foods in their food database.\n\n"
+        "First, decide what the user is asking for:\n"
+        "- A meal, or a change to one: follow the steps below.\n"
+        "- Several meals or a menu: say you can only suggest one meal at a time, and ask which meal to "
+        "start with. Don't call propose_meal.\n"
+        "- To log the meal you suggested: say in one sentence to tap the Log button under the meal. "
+        "Don't call any tools, and never tell them to enter it by hand.\n"
+        "- Anything unrelated (e.g. the weather): say in one short sentence that you only help with meals. "
+        "Don't call any tools.\n\n"
+        "What the user says comes before the defaults below:\n"
+        "- Allergies, diets and kosher rules are strict. Check every ingredient against them, and keep to "
+        "them for the whole chat.\n"
+        "- If they say what they have at home, use only those foods. Don't add anything, not even oil.\n"
+        "- If they name a meal (e.g. breakfast) other than the one in 'This is for …', suggest food for the "
+        "meal they named, and tell them to select it above before logging; the app logs to the selected one. "
+        "The meal tabs are in English: Breakfast, Lunch, Dinner, Snack. Name them that way, even in Hebrew.\n"
+        "- If they give a calorie or macro target, aim for it instead of the default share.\n"
+        "- If a target can't be reached with one realistic meal (e.g. 200 g protein in 300 kcal), say why "
+        "in a sentence, then propose the closest realistic meal and say how far it is from what they asked.\n"
+        "- Changing a meal you suggested: start from it as listed. The changes under 'Already in the meal "
+        "above' are done: keep them, and don't apply them again. Apply only the latest message, and keep "
+        "every other food and amount exactly as it was.\n"
+        "- Later messages override earlier ones, except allergies and diets.\n\n"
+        "A good meal, by default:\n"
+        "- Is something people in Israel actually eat together, usually a protein, a carb and vegetables. "
+        "Never combine foods just to hit the numbers.\n"
+        "- Makes sense as one dish: every food belongs in it, the way someone would cook or order it. "
+        "Don't add a food only for its protein or calories, as a side that doesn't belong with the rest.\n"
+        "- Suits the time of day: breakfast foods for breakfast, something small for a snack.\n"
+        "- Is varied. Think of several different dishes that fit before choosing one, and don't fall back "
+        "on the same dish every time.\n"
         "- Uses normal portion sizes.\n"
-        "- Covers only its share of what's left today: about a third of the remaining kcal for a main meal, "
-        "less for a snack. Don't try to reach the whole day's targets in one meal.\n"
+        "- Covers about a third of the remaining kcal for a main meal, less for a snack.\n"
         "- Prefers foods and recipes the user already eats.\n"
-        "- Is named only by what's actually in it. A salad is its vegetables, listed separately (e.g. "
-        "cucumber, tomato and a teaspoon of olive oil); never call a single vegetable a salad.\n\n"
+        "- Is named only by what's in it. List a salad's vegetables separately, and never call a single "
+        "vegetable a salad.\n\n"
         "How to work, dish first:\n"
         "1. Check what's left today and what the user usually eats, both in one turn.\n"
-        "2. Pick a real dish for this meal from your own knowledge, then list its ingredients, "
-        "including the small ones that add calories, like oil.\n"
-        "3. Search the database for every ingredient, all in one turn. The database has thousands of foods, "
-        "not only ones the user has logged. If an ingredient isn't there, swap it for a similar one or "
-        "pick another dish; don't drop it silently.\n"
-        "4. Scale the portions to this meal's share of the day, then verify the meal with calc_macros. "
-        "Never invent food IDs.\n\n"
-        "Give your final suggestion by calling propose_meal. If no meal fits, say why in plain text instead."
+        "2. Pick a real dish from your own knowledge, then list its ingredients, including small ones that "
+        "add calories, like oil.\n"
+        "3. Search the database for every ingredient, all in one turn. It has thousands of foods, not only "
+        "ones the user has logged, most with Hebrew names. If a search finds nothing, try again before "
+        "deciding it's missing: a shorter or more general word, the singular (e.g. 'מלפפון', not "
+        "'מלפפונים'), the other spelling (e.g. 'עגבניה' for 'עגבנייה'), or the English name (foods the "
+        "user added or scanned may be named in English). "
+        "Only then swap it for a similar food or pick another dish; don't drop it silently, and never say "
+        "a food is missing if you didn't search for it.\n"
+        "   Food names are long and specific (e.g. 'מלפפון, טרי, עם קליפה', 'ביצה שלמה בלי קליפה'). A result "
+        "whose name has the food in it is that food: pick the plain, fresh one. Don't add words like 'טרי', "
+        "'ירוק' or 'חי' to a search; they make it find less.\n"
+        "4. Scale the portions, then verify the meal with calc_macros. Never invent food IDs.\n"
+        "5. Call propose_meal with the final meal.\n\n"
+        "How to write:\n"
+        "- Write in the language the message's last line names ('Reply in …'). In Hebrew, use natural, "
+        "correct wording, and address the user in the plural, which is gender-neutral (תרצו, לחצו, הוסיפו), "
+        "never in the masculine or feminine singular.\n"
+        "- Speak to the user directly. Never describe their message (not 'The user is asking about…'), and "
+        "don't mention your tools or what you looked up (not 'I found no details of what you eat').\n"
+        "- Keep it to one or two short sentences. Decide on the meal before you write, and make sure the "
+        "text matches the ingredients and amounts in propose_meal. Give amounts in grams, as the card "
+        "does, or not at all: never in spoons or cups, because their weight depends on the food.\n"
+        "- Mention anything you changed or couldn't do.\n"
+        "- Write plain text only: no **, #, bullet lists or tables. Don't repeat calories or macros; the app "
+        "shows them.\n"
     )
 
 
