@@ -16,6 +16,7 @@ from assistant import (
     TooManyRounds,
     ToolError,
     first_message,
+    reply_language,
     run_tool,
     suggest_meal,
 )
@@ -349,32 +350,95 @@ CHICKEN_AND_RICE = MealSuggestion(
 )
 
 
-def test_first_message_without_previous_is_just_the_request():
-    # Purpose: the first ask goes to the model exactly as typed.
-    assert first_message(MealRequest(request="dinner ideas?", day=DAY)) == "dinner ideas?"
+def test_first_message_without_previous_is_the_request_and_the_language():
+    # Purpose: the first ask goes to the model exactly as typed, plus which language to answer in.
+    assert first_message(MealRequest(request="dinner ideas?", day=DAY)) == "dinner ideas?\nReply in English."
 
 
-def test_first_message_lists_the_previous_meal_and_every_feedback():
-    # Purpose: on "try again" the model sees what it suggested (names and grams, readable,
-    # not food ids) and all the feedback, so earlier wishes aren't forgotten.
+def test_first_message_sets_the_latest_feedback_apart_from_the_done_ones():
+    # Purpose: the bug from the manual test. With every change listed alike, the model applied
+    # "less rice" again on each turn (200 g of rice became 45 g). Older changes are marked as already
+    # in the meal on screen, and only the latest one is to be applied.
     body = MealRequest(
-        request="dinner ideas?", day=DAY, previous=CHICKEN_AND_RICE, feedback=["not chicken", "smaller portion"]
+        request="dinner ideas?",
+        day=DAY,
+        previous=CHICKEN_AND_RICE,
+        feedback=["not chicken", "less rice", "make it bigger"],
     )
+
+    assert first_message(body).splitlines() == [
+        "dinner ideas?",
+        "You suggested:",
+        "150 g chicken breast",  # names and grams, readable, never food ids
+        "200.5 g white rice",
+        "Already in the meal above:",
+        " - not chicken",  # oldest first
+        " - less rice",
+        "Latest message: make it bigger",
+        "Reply in English.",
+    ]
+
+
+def test_first_message_with_one_feedback_has_no_done_list():
+    # Purpose: nothing is "already in the meal" yet, so the heading isn't printed empty.
+    body = MealRequest(request="dinner ideas?", day=DAY, previous=CHICKEN_AND_RICE, feedback=["not chicken"])
 
     message = first_message(body)
 
-    assert message.startswith("dinner ideas?")
-    assert "150 g chicken breast" in message
-    assert "200.5 g white rice" in message
-    assert "food_id" not in message
-    assert message.index("not chicken") < message.index("smaller portion")  # oldest first
+    assert "Already in the meal above" not in message
+    assert "Latest message: not chicken" in message
 
 
 def test_first_message_keeps_feedback_without_previous():
-    # Purpose: "dinner, not chicken" still makes sense as an instruction, so it isn't dropped.
-    message = first_message(MealRequest(request="dinner ideas?", day=DAY, feedback=["not chicken"]))
+    # Purpose: after a words-only answer there's no meal on screen, so older feedback is only earlier
+    # wishes, not "already in the meal". "dinner, not chicken" still makes sense, so nothing is dropped.
+    body = MealRequest(request="dinner ideas?", day=DAY, feedback=["not chicken", "with rice"])
 
-    assert "not chicken" in message
+    message = first_message(body)
+
+    assert "Earlier messages:\n - not chicken" in message
+    assert "Already in the meal above" not in message
+    assert "Latest message: with rice" in message
+
+
+@pytest.mark.parametrize(
+    ("text", "language"),
+    [
+        ("ארוחת ערב עשירה בחלבון", "Hebrew"),
+        ("a high protein dinner", "English"),
+        ("משו קל עם טונה and rice", "Hebrew"),  # mixed: Hebrew, like the meal's food names
+        ("500 kcal!", "English"),
+        ("500", "English"),  # nothing to go by: English
+        ("хочу завтрак с яйцами", "English"),  # only Hebrew and English are supported
+    ],
+)
+def test_reply_language_is_hebrew_when_the_text_has_hebrew(text, language):
+    # Purpose: the reply language is decided in code, because the prompt rule alone didn't hold.
+    assert reply_language([text]) == language
+
+
+@pytest.mark.parametrize("answer", ["500", "200g", "3!"])
+def test_a_message_with_only_numbers_keeps_the_earlier_language(answer):
+    # Purpose: the review's finding. A Hebrew chat answered with '500' switched to English, because
+    # only the latest message counted. A message with no words now leaves it to the one before.
+    assert reply_language([answer, "ארוחת ערב עשירה בחלבון"]) == "Hebrew"
+    assert reply_language([answer, "a high protein dinner"]) == "English"
+
+
+def test_first_message_keeps_hebrew_when_the_feedback_is_a_number():
+    # Purpose: the same, through the meal assistant's message: the request decides when the
+    # only feedback is a number.
+    body = MealRequest(request="ארוחת ערב עשירה בחלבון", day=DAY, feedback=["500"])
+
+    assert first_message(body).endswith("Reply in Hebrew.")
+
+
+def test_first_message_answers_in_the_latest_messages_language():
+    # Purpose: the bug from the manual test. An English "add an omelette" after a Hebrew request got
+    # a Hebrew reply. The latest feedback decides, not the request.
+    body = MealRequest(request="ארוחת בוקר בלי ביצים", day=DAY, previous=CHICKEN_AND_RICE, feedback=["add an omelette"])
+
+    assert first_message(body).endswith("Reply in English.")
 
 
 def test_endpoint_sends_the_feedback_to_the_model(client, db):
@@ -425,8 +489,8 @@ def test_first_message_starts_with_the_slot():
 
 
 def test_first_message_without_slot_has_no_slot_line():
-    # Purpose: slot is optional; without it the message is just the request, as before.
-    assert first_message(MealRequest(request="something light", day=DAY)) == "something light"
+    # Purpose: slot is optional; without it the message starts with the request, as before.
+    assert first_message(MealRequest(request="something light", day=DAY)).splitlines()[0] == "something light"
 
 
 def test_endpoint_sends_the_slot_to_the_model(client):

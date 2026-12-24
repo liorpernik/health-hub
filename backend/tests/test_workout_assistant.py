@@ -397,14 +397,52 @@ def test_the_assistants_replies_can_be_longer_than_the_users():
 
 
 def test_turns_become_claude_messages_in_order():
-    # Purpose: each turn becomes one message with the same role and text, and no draft adds nothing.
+    # Purpose: each turn becomes one message with the same role and text. Without a draft, the last
+    # one only gets the reply language.
     body = WorkoutChatReq.model_validate({"turns": turns("user", "assistant", "user")})
 
     assert to_messages(body.turns, None) == [
         {"role": "user", "content": "user 0"},
         {"role": "assistant", "content": "assistant 1"},
-        {"role": "user", "content": "user 2"},
+        {"role": "user", "content": "user 2\n\nReply in English."},
     ]
+
+
+def test_the_last_message_decides_the_reply_language():
+    # Purpose: the bug from the manual test. A Hebrew question got an English reply after English
+    # turns. The language comes from the user's last message, not the earlier ones.
+    body = WorkoutChatReq.model_validate(
+        {
+            "turns": [
+                {"role": "user", "text": "3 days, gym, build muscle"},
+                {"role": "assistant", "text": "Here's a routine."},
+                {"role": "user", "text": "תוסיף סופרסטים"},
+            ]
+        }
+    )
+
+    messages = to_messages(body.turns, None)
+
+    assert messages[-1]["content"].endswith("Reply in Hebrew.")
+    assert "Reply in" not in messages[0]["content"]  # only on the last message
+
+
+def test_a_number_answer_keeps_the_language_of_the_chat():
+    # Purpose: the review's finding. The assistant asks how many days, the user answers '3', and the
+    # reply switched to English. A message with no words leaves the language to the user's earlier one.
+    body = WorkoutChatReq.model_validate(
+        {
+            "turns": [
+                {"role": "user", "text": "אני רוצה תוכנית לבניית שריר"},
+                {"role": "assistant", "text": "How many days a week?"},
+                {"role": "user", "text": "3"},
+            ]
+        }
+    )
+
+    messages = to_messages(body.turns, None)
+
+    assert messages[-1]["content"].endswith("Reply in Hebrew.")
 
 
 def test_the_draft_goes_on_the_last_user_message_with_ids(db, user, squat):
@@ -421,6 +459,7 @@ def test_the_draft_goes_on_the_last_user_message_with_ids(db, user, squat):
     assert messages[2]["content"].startswith("user 2\n\n")
     assert f"- Legs (workout_id {saved.id}): [{squat.id}] Barbell Squat 3x6-8" in messages[2]["content"]
     assert f"- Arms (new): [{squat.id}] Barbell Squat 3x8-12" in messages[2]["content"]
+    assert messages[2]["content"].endswith("\n\nReply in English.")  # after the draft
 
 
 # ---------- the loop (chat_workout) with a fake client ----------

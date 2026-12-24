@@ -5,7 +5,16 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy.orm import Session
 
-from assistant import MAX_ROUNDS, NoAnswer, NoInput, TooManyRounds, ToolError, to_json, tool
+from assistant import (
+    MAX_ROUNDS,
+    NoAnswer,
+    NoInput,
+    TooManyRounds,
+    ToolError,
+    reply_language,
+    to_json,
+    tool,
+)
 from models import Exercise
 from schemas import ExerciseCategory, ExerciseOut, Muscle, WorkoutCreate, WorkoutOut
 from services import (
@@ -295,12 +304,12 @@ def draft_text(draft: RoutineDraft) -> str:
 
 
 def to_messages(turns: list[ChatTurn], draft: RoutineDraft | None) -> list[dict]:
-    """The phone's turns in Claude's messages format.
-    The draft goes on the last user message only, so the model always sees the latest version and no stale ones.
-    """
+    """The phone's turns as Claude messages. The draft and the reply language go on the last one only."""
     messages = [{"role": turn.role, "content": turn.text} for turn in turns]
+    language = reply_language([turn.text for turn in reversed(turns) if turn.role == "user"])  # newest first
     if draft is not None:
         messages[-1]["content"] += "\n\n" + draft_text(draft)
+    messages[-1]["content"] += f"\n\nReply in {language}."
     return messages
 
 

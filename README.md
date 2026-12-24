@@ -143,6 +143,12 @@ validates against the database. The phone keeps the conversation and the draft
 and resends them with every message; the server stores nothing. Saving the
 routine uses the normal workout endpoints.
 
+**Languages:** both assistants support Hebrew and English only. The code picks
+the reply language (`reply_language`) and names it in the message: Hebrew if your
+latest message has a Hebrew letter, English if it has an English word; a message
+with neither (like "3") keeps the language of the one before. Anything else,
+another language included, gets English.
+
 `RecipeOut` includes each component's `macros` (that line's total) and the
 recipe's `per_serving` (all lines ÷ `servings_count`), calculated by the backend.
 

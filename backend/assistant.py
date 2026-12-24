@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import date
 from typing import Annotated
 
@@ -9,6 +10,20 @@ from sqlalchemy.orm import Session
 
 from schemas import Macros, Slot
 from services import calc_macros, check_food, get_frequent_foods, get_recipes, get_remaining_macros, search_foods
+
+HEBREW_LETTER = re.compile(r"[\u05d0-\u05ea]")  # א to ת
+ENGLISH_WORD = re.compile(r"\b[A-Za-z]{2,}\b")  # 2+ letters, so a unit stuck to a number ('200g') isn't one
+
+
+def reply_language(messages: list[str]) -> str:
+    """Hebrew or English, from the user's messages, newest first; anything else gets English.
+    A message with no words ('3', '200g') leaves it to the one before."""
+    for text in messages:
+        if HEBREW_LETTER.search(text):
+            return "Hebrew"
+        if ENGLISH_WORD.search(text):
+            return "English"
+    return "English"
 
 
 class ToolError(Exception):
@@ -230,6 +245,7 @@ def system_prompt(day: date) -> str:
 
 
 def first_message(body: MealRequest) -> str:
+    """The whole chat as one message. The latest feedback is set apart, so done changes aren't redone."""
     lines = [body.request]
     if body.slot is not None:
         lines.insert(0, f"This is for {body.slot}.")
@@ -238,9 +254,14 @@ def first_message(body: MealRequest) -> str:
         for item in body.previous.items:
             lines.append(f"{item.grams:g} g {item.name}")
     if body.feedback:
-        lines.append("The user's feedback, oldest first:")
-        for item in body.feedback:
-            lines.append(" - " + item)
+        *earlier, latest = body.feedback
+        if earlier:
+            # Without a meal on screen (the last answer was words only), they're just earlier wishes.
+            lines.append("Already in the meal above:" if body.previous is not None else "Earlier messages:")
+            lines.extend(" - " + item for item in earlier)
+        lines.append(f"Latest message: {latest}")
+    # Newest first: the latest message decides, unless it's only a number.
+    lines.append(f"Reply in {reply_language([*reversed(body.feedback), body.request])}.")
     return "\n".join(lines)
 
 
