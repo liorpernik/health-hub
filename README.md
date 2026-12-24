@@ -1,9 +1,8 @@
 # Health Hub
 
-A personal health web app for daily use on a phone: food logging with macros,
-saved recipes, barcode scanning, reading nutrition labels from a photo, an AI meal assistant that suggests meals fitting
-what's left of the day, and a workout routine with exercise photos, replacement suggestions and an AI assistant
-that plans it with you in a chat.
+A personal health web app for daily use on a phone: log food and macros, plan a workout
+routine, and get help from two AI assistants, one that suggests meals and one that builds the
+routine with you.
 
 **Stack:** FastAPI · SQLAlchemy 2.0 · Alembic · PostgreSQL 17 · React + Vite + TypeScript · Docker Compose
 
@@ -13,40 +12,38 @@ that plans it with you in a chat.
 |---|---|---|---|
 | <img src="docs/screenshots/today.png" width="200" alt="Today: calorie and macro rings, meal tabs and the foods logged to dinner"> | <img src="docs/screenshots/meal-assistant.png" width="200" alt="The meal assistant: a Hebrew breakfast request and the suggested meal card with a Log button"> | <img src="docs/screenshots/workout-assistant.png" width="200" alt="The workout assistant: a request and the routine card with Changes A and New labels"> | <img src="docs/screenshots/workout-exercise.png" width="200" alt="An exercise's photo, muscles and how-to steps"> |
 
-## Status
+## Features
 
-| Feature | State |
-|---|---|
-| Docker Compose setup (db, backend, frontend) | done |
-| Database schema + Alembic migrations | done |
-| Foods: search (yours + shared), add, edit, delete, all inside the food picker | done |
-| Shared foods: Tzameret import (~2,800 plain foods and Israeli products) | done |
-| Search: every word matches, results ranked; OpenFoodFacts search by name on a tap | done |
-| Barcode scanning: camera or typed, looked up in OpenFoodFacts; pre-filled form when it has no nutrition facts | done |
-| Recipes: build from foods and other recipes, edit, delete, all in the recipe picker on Today; macros per portion | done |
-| Accounts: register, log in with username or email (JWT, 30 days), log out | done |
-| Today: log foods and recipes to breakfast/lunch/dinner/snack, totals per meal and day | done |
-| Daily protein/carbs/fat targets (calories calculated), shown as rings on Today | done |
-| Settings: targets, height, weight history, units (kg/cm or lb/in), theme, account and password | done |
-| Progress: weight chart, month calendar with protein/carbs/fat rings per day | done |
-| Tests run by GitHub Actions on every push | done |
-| Picker suggests the amount you logged last time (grams or servings) | done |
-| HTTPS for the dev server, so the camera works on a phone | done |
-| Exercise library: free-exercise-db import (876 exercises, start/end photos) | done |
-| Workouts: build a routine (A/B...), sets × rep range, reorder, rename, delete | done |
-| Workout tab: exercises grouped by muscle; exercise sheet with photos, steps, video link, replacement suggestions | done |
-| Exercise picker: search by name and/or browse by muscle | done |
-| Label photo: an AI reads a nutrition label into the "Add a food" form; you check and save | done |
-| Meal assistant: a chat on Today suggests a meal from the food database that fits what's left of the day; ask for changes, adjust the grams, log it | done |
-| Workout assistant: a chat that asks about your goal and builds or changes a whole routine from the exercise library, until you save it | done |
+- **Food log:** log foods and recipes to breakfast, lunch, dinner or snack, with totals per meal
+  and day. The picker suggests the amount you logged last time.
+- **Foods:** your own plus ~2,800 shared Israeli foods (Tzameret). Search matches every word and
+  ranks the foods you log most first. OpenFoodFacts search by name, barcode scanning (camera or
+  typed), and an AI that reads a nutrition label photo into the "Add a food" form.
+- **Recipes:** built from foods and other recipes, with macros per portion.
+- **Targets and progress:** daily protein, carbs and fat targets (calories calculated) shown as
+  rings; a weight chart and a month calendar with each day's rings.
+- **Meal assistant:** a chat that suggests a meal from the food database fitting what's left of the
+  day. Ask for changes, adjust the grams, log it.
+- **Workouts:** routines (A/B…) with sets × rep ranges, from an 876-exercise library with photos,
+  steps and replacement suggestions.
+- **Workout assistant:** a chat that asks about your goal and builds or changes the whole routine
+  with you, until you save it.
+- **Accounts and settings:** register and log in (JWT), units (kg/cm or lb/in), theme, weight history.
+- **Under the hood:** Docker Compose, Alembic migrations, HTTPS dev server (so the camera works on a
+  phone), and tests run by GitHub Actions on every push.
 
-## Run with Docker (recommended)
+## Run with Docker
 
 ```powershell
-cp .env.example .env                # first time only; then set a real POSTGRES_PASSWORD and SECRET_KEY
+cp .env.example .env                # first time only; set POSTGRES_PASSWORD, SECRET_KEY and ANTHROPIC_API_KEY
 docker compose up -d --build        # starts db, backend and frontend
 docker compose exec backend alembic upgrade head    # create/update the tables
+docker compose exec backend python import_tzameret.py     # first time: the shared foods
+docker compose exec backend python import_exercises.py    # first time: the exercise library
 ```
+
+`ANTHROPIC_API_KEY` is needed only for the AI features (label photo, both assistants); the rest
+of the app works without it.
 
 | Service | URL |
 |---|---|
@@ -95,13 +92,11 @@ In `/docs`, click **Authorize** and log in to try them.
 | DELETE | `/api/log/{id}` | – | 204; also deletes its recipe if that was archived and nothing else uses it |
 | POST | `/api/foods` | `FoodItemCreate` | `FoodItemOut`, 201 |
 | GET | `/api/foods` | – | `list[FoodItemOut]`: your own foods, by name |
-| GET | `/api/foods/search?query=` | – | `list[FoodItemOut]`: yours + shared whose name contains every word of `query`; yours first, then names starting with the first word, then shorter names; at most 20 |
+| GET | `/api/foods/search?query=` | – | `list[FoodItemOut]`: yours + shared whose name contains every word of `query`; yours first, then the ones you log most, then names starting with the first word, then shorter names; at most 20 |
 | POST | `/api/foods/barcode/{barcode}` | – | `FoodItemOut`: yours, else the shared one, else fetched from OpenFoodFacts and saved as shared; 404 unknown, 422 no nutrition facts (`detail.draft` has name, brand, serving), 502 OpenFoodFacts down |
 | GET | `/api/foods/{id}/last-amount` | – | `LogEntryOut` or `null`: your newest log entry of this food (latest day, then latest added), to suggest the same amount |
 | GET | `/api/foods/openfoodfacts?query=` | – | `list[OpenFoodFactsProduct]` (barcode, name, brand): OpenFoodFacts products sold in Israel, at most 20; nothing saved; 502 when it's down or rate-limiting |
 | POST | `/api/foods/label-scan` | form upload `photo` (JPEG/PNG/WebP, at most 5 MB) | `LabelDraft`: the label read by Claude (Haiku), macros per 100 g (per-serving labels converted), name often ""; nothing saved; 415 not a photo, 413 too big, 422 unreadable or impossible numbers, 502 the AI is down |
-| POST | `/api/assistant/meal` | `MealRequest` (request, day, optional slot; for a change also `previous` and `feedback`, at most 5, oldest first) | `MealSuggestion` (text, items with name, grams and per-100 g macros, total `macros`); nothing logged. 422 for a bad body, no answer, or more than 10 rounds of tool calls; 502 the AI is down |
-| POST | `/api/assistant/workout` | `WorkoutChatReq` (`turns`: every message so far, `{role, text}`, at most 30, starting and ending with the user; optional `draft`: the routine on screen, in `RoutineIn`'s shape, so each line has `exercise_id`, not the reply's `exercise` object) | `WorkoutChatReply` (`text`; `draft` with exercise names, or `null` if unchanged); nothing saved. 404/409/422 for a draft that no longer fits the database (Claude isn't called); 422 for a bad body, no answer, or more than 10 rounds of tool calls; 502 the AI is down |
 | PATCH | `/api/foods/{id}` | `FoodItemUpdate` (only changed fields) | `FoodItemOut`; 404 if missing or not yours |
 | DELETE | `/api/foods/{id}` | – | 204; 409 if a recipe or a logged day uses it |
 | GET | `/api/recipes` | – | `list[RecipeOut]`: your recipes, not deleted |
@@ -117,6 +112,8 @@ In `/docs`, click **Authorize** and log in to try them.
 | POST | `/api/workouts` | `WorkoutCreate` (name, exercises) | `WorkoutOut`, 201; 409 if you have a workout with that name |
 | PATCH | `/api/workouts/{id}` | `WorkoutUpdate` (name and/or `exercises`, which replaces the whole list) | `WorkoutOut`; 409 if the new name is taken |
 | DELETE | `/api/workouts/{id}` | – | 204; deletes it and its lines |
+| POST | `/api/assistant/meal` | `MealRequest` (request, day, optional slot; for a change also `previous` and `feedback`, at most 5, oldest first) | `MealSuggestion` (text, items with name, grams and per-100 g macros, total `macros`); nothing logged. 422 for a bad body, no answer, or more than 10 rounds of tool calls; 502 the AI is down |
+| POST | `/api/assistant/workout` | `WorkoutChatReq` (`turns`: every message so far, `{role, text}`, at most 30, starting and ending with the user; optional `draft`: the routine on screen, in `RoutineIn`'s shape, so each line has `exercise_id`, not the reply's `exercise` object) | `WorkoutChatReply` (`text`; `draft` with exercise names, or `null` if unchanged); nothing saved. 404/409/422 for a draft that no longer fits the database (Claude isn't called); 422 for a bad body, no answer, or more than 10 rounds of tool calls; 502 the AI is down |
 
 **Recipe rules** (422 when broken):
 - At least 2 components. Each is a food in grams (`amount_g`) or servings
@@ -218,37 +215,3 @@ The tests use their own database (`<POSTGRES_DB>_test`), built from the same
 migrations; each test runs in a transaction that is rolled back, so your data
 is never touched. GitHub Actions runs them on every push and pull request
 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
-
-## Run without Docker
-
-Postgres still runs in Docker; the backend and frontend run on your machine.
-
-```powershell
-docker compose up -d db
-
-cd backend
-python -m venv .venv                # first time only
-.\.venv\Scripts\Activate.ps1        # every new terminal
-pip install -r requirements.txt     # first time / when deps change
-$env:DATABASE_URL = "postgresql+psycopg://<user>:<password>@localhost:5432/<db>"
-fastapi dev main.py                 # http://127.0.0.1:8000
-
-cd frontend
-npm install                         # first time / when deps change
-npm run dev                         # https://localhost:5173, proxies /api to :8000
-```
-
-Stop the Docker `backend` and `frontend` first (`docker compose stop backend frontend`),
-since they use the same ports.
-
-## Updating backend dependencies
-
-```powershell
-cd backend
-pip install <package>
-pip freeze | Set-Content -Encoding ascii requirements.txt
-docker compose up -d --build backend
-```
-
-Use `Set-Content -Encoding ascii`: in Windows PowerShell, `>` writes UTF-16,
-which pip and git handle badly.
