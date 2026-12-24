@@ -85,11 +85,16 @@ export default function RecipeSheet({ open, recipe, recipes, onClose, onSaved }:
           other.id !== recipe?.id && other.components.every((component) => component.component_recipe_id === null),
       );
 
+  function addLine(line: DraftLine) {
+    setLines((current) => [...current, line]);
+    setError(null); // an "Add at least 2 ingredients" from before would be out of date
+  }
+
   function addRecipeLine() {
     const chosen = addableRecipes.find((other) => other.id === Number(chosenRecipeId));
     const portions = Number(chosenPortions);
     if (!chosen || !(portions > 0)) return;
-    setLines((current) => [...current, { recipe: chosen, servings: portions }]);
+    addLine({ recipe: chosen, servings: portions });
     setAddingRecipe(false);
     setChosenRecipeId("");
     setChosenPortions("1");
@@ -280,7 +285,7 @@ export default function RecipeSheet({ open, recipe, recipes, onClose, onSaved }:
       <FoodPicker
         open={foodPickerOpen}
         onClose={() => setFoodPickerOpen(false)}
-        onPick={(picked) => setLines((current) => [...current, picked])}
+        onPick={addLine}
       />
     </>
   );

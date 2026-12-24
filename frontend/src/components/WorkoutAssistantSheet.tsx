@@ -42,9 +42,11 @@ export default function WorkoutAssistantSheet({ open, workouts, onSaved, onClose
   }, [open]);
 
   // Show the newest message (and the "Thinking…" line) without the user scrolling.
+  // Not on draft changes: a new draft always comes with a new turn, and Save changes the draft
+  // (it writes in the new ids), which would scroll "Saved ✓" off screen.
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [turns, thinking, draft]);
+  }, [turns, thinking]);
 
   // Sending adds a user turn, and the request may have at most MAX_TURNS.
   const chatFull = turns.length + 1 > MAX_TURNS;

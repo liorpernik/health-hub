@@ -294,7 +294,10 @@ function BodyCard({ user, setUser }: { user: User; setUser: SetUser }) {
     });
   }
 
-  function removeWeight(id: number) {
+  // `label` names the weigh-in in the question, e.g. "Delete the weigh-in from Today?".
+  function removeWeight(id: number, label: string) {
+    // Ask first, like deleting a food, recipe or workout: one tap shouldn't lose a weigh-in.
+    if (!window.confirm(`Delete the weigh-in from ${label}?`)) return;
     weightSave.run(async () => {
       await deleteWeight(id);
       setWeights((current) => current.filter((entry) => entry.id !== id));
@@ -371,7 +374,7 @@ function BodyCard({ user, setUser }: { user: User; setUser: SetUser }) {
               <button
                 type="button"
                 className="icon-button"
-                onClick={() => removeWeight(entry.id)}
+                onClick={() => removeWeight(entry.id, dayLabel(entry.day, today))}
                 aria-label={`Remove weight of ${entry.day}`}
               >
                 ✕
