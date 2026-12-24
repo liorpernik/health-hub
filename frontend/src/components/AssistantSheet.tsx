@@ -53,6 +53,9 @@ export default function AssistantSheet({ open, day, slot, onSlotChange, onLogged
   const userTexts = thread.flatMap((turn) => (turn.role === "user" ? [turn.text] : []));
   const feedbackCount = Math.max(userTexts.length - 1, 0);
   const outOfChanges = feedbackCount >= MAX_FEEDBACK;
+  // The meal you can still log: the newest answer with foods. A words-only answer after it
+  // ("I can't log for you") doesn't take it away. It's also the `previous` that send() refers to.
+  const mealIndex = thread.findLastIndex((turn) => turn.role === "assistant" && turn.suggestion.items.length > 0);
 
   async function send(message: string) {
     const trimmed = message.trim();
@@ -156,15 +159,16 @@ export default function AssistantSheet({ open, day, slot, onSlotChange, onLogged
 
           {thread.map((turn, index) =>
             turn.role === "user" ? (
-              <p key={index} className="bubble user">
+              <p key={index} className="bubble user" dir="auto">
                 {turn.text}
               </p>
             ) : (
               <SuggestionCard
                 key={index}
                 suggestion={turn.suggestion}
-                // Only the newest card can be edited and logged; older ones are history.
-                latest={index === thread.length - 1 && !thinking}
+                // Only the current meal can be edited and logged; older cards are history, shown faded.
+                loggable={index === mealIndex && !thinking}
+                faded={index !== mealIndex && index !== thread.length - 1}
                 day={day}
                 slot={slot}
                 onLogged={onLogged}
@@ -224,11 +228,18 @@ function mealTotal(items: SuggestedItem[], grams: number[]): Macros {
   return total;
 }
 
-type CardProps = { suggestion: MealSuggestion; latest: boolean; day: string; slot: Slot; onLogged: () => void };
+type CardProps = {
+  suggestion: MealSuggestion;
+  loggable: boolean;
+  faded: boolean;
+  day: string;
+  slot: Slot;
+  onLogged: () => void;
+};
 
 // The assistant's answer: its text, then the foods and the meal's total when there are any.
-// On the latest card the grams can be edited (the total follows) and the meal logged.
-function SuggestionCard({ suggestion, latest, day, slot, onLogged }: CardProps) {
+// On the current meal's card the grams can be edited (the total follows) and the meal logged.
+function SuggestionCard({ suggestion, loggable, faded, day, slot, onLogged }: CardProps) {
   const { text, items } = suggestion;
   // Strings, like every input in the app, so a half-typed "1" or an empty box doesn't jump to 0.
   const [grams, setGrams] = useState(() => items.map((item) => String(item.grams)));
@@ -240,7 +251,7 @@ function SuggestionCard({ suggestion, latest, day, slot, onLogged }: CardProps) 
   const valid = amounts.every((amount) => amount > 0 && amount <= MAX_GRAMS);
   // The total always matches the grams shown (edited ones included); a words-only answer has none.
   const macros = items.length > 0 && valid ? mealTotal(items, amounts) : suggestion.macros;
-  const editable = latest && loggedTo === null;
+  const editable = loggable && loggedTo === null;
 
   async function logIt() {
     setLogging(true);
@@ -263,10 +274,15 @@ function SuggestionCard({ suggestion, latest, day, slot, onLogged }: CardProps) 
   }
 
   const slotLabel = SLOTS.find((option) => option.key === loggedTo)?.label.toLowerCase();
+  // Said on the button, so a "breakfast" request with Dinner selected doesn't log to dinner unnoticed.
+  const targetLabel = SLOTS.find((option) => option.key === slot)?.label.toLowerCase();
 
   return (
-    <div className={latest ? "suggestion" : "suggestion old"}>
-      <p className="suggestion-text">{text}</p>
+    <div className={faded ? "suggestion old" : "suggestion"}>
+      {/* dir="auto": a Hebrew reply reads right to left, an English one left to right */}
+      <p className="suggestion-text" dir="auto">
+        {text}
+      </p>
       {items.length > 0 && (
         <ul className="suggestion-items">
           {items.map((item, index) => (
@@ -315,7 +331,7 @@ function SuggestionCard({ suggestion, latest, day, slot, onLogged }: CardProps) 
       {loggedTo !== null && <p className="suggestion-logged">Logged to {slotLabel} ✓</p>}
       {editable && items.length > 0 && (
         <button type="button" className="primary" onClick={logIt} disabled={logging || !valid}>
-          {logging ? "Logging…" : "Log it"}
+          {logging ? "Logging…" : `Log to ${targetLabel}`}
         </button>
       )}
     </div>

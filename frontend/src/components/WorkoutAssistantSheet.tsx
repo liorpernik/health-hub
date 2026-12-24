@@ -144,9 +144,12 @@ export default function WorkoutAssistantSheet({ open, workouts, onSaved, onClose
           <section key={index} className="draft-workout" aria-label={workout.name}>
             <p className="draft-workout-title">
               <span className="draft-workout-name">{workout.name}</span>
-              <span className="draft-workout-label">
-                {workout.workout_id === null ? "New" : `Changes ${savedName ?? "a saved workout"}`}
-              </span>
+              {/* Hidden once saved: saving writes the new ids into the draft, so "New" would turn into "Changes". */}
+              {!saved && (
+                <span className="draft-workout-label">
+                  {workout.workout_id === null ? "New" : `Changes ${savedName ?? "a saved workout"}`}
+                </span>
+              )}
             </p>
             <ul className="suggestion-items">
               {workout.exercises.map((line, lineIndex) => (
@@ -180,11 +183,20 @@ export default function WorkoutAssistantSheet({ open, workouts, onSaved, onClose
       ref={dialogRef}
       className="sheet assistant-sheet"
       aria-labelledby="workout-assistant-title"
+      onKeyDown={(event) => {
+        // Escape: ask first, like the ✕. Handled here, not in onCancel: Chrome lets a page cancel
+        // the close only once until the next tap, so a second Escape would close the sheet anyway.
+        if (event.key !== "Escape") return;
+        event.preventDefault(); // stops the browser from starting the close at all
+        requestClose();
+      }}
       onCancel={(event) => {
-        // Escape: ask first, like the ✕, instead of the browser closing it at once.
+        // Other ways to close, such as the Android back gesture: ask first too, when the browser allows it.
         event.preventDefault();
         requestClose();
       }}
+      // If the browser closed it anyway, tell the page, so the sheet's state matches the screen.
+      onClose={onClose}
       onClick={(event) => {
         if (event.target === event.currentTarget) requestClose();
       }}
@@ -223,7 +235,10 @@ export default function WorkoutAssistantSheet({ open, workouts, onSaved, onClose
 
           {turns.map((turn, index) => (
             <div key={index} className="thread-turn">
-              <p className={turn.role === "user" ? "bubble user" : "bubble assistant"}>{turn.text}</p>
+              {/* dir="auto": a Hebrew message reads right to left, an English one left to right */}
+              <p className={turn.role === "user" ? "bubble user" : "bubble assistant"} dir="auto">
+                {turn.text}
+              </p>
               {index === draftAt && draftCard}
             </div>
           ))}

@@ -4,7 +4,6 @@ import { clearToken, fetchMe, getToken, setLoggedOutHandler } from "./api";
 import BottomNav from "./components/BottomNav";
 import LoginPage from "./pages/LoginPage";
 import ProgressPage from "./pages/ProgressPage";
-import RecipesPage from "./pages/RecipesPage";
 import SettingsPage from "./pages/SettingsPage";
 import TodayPage from "./pages/TodayPage";
 import WorkoutPage from "./pages/WorkoutPage";
@@ -69,6 +68,8 @@ export default function App() {
     user: auth.user,
     logOut: () => {
       clearToken();
+      // Back to "/": the router mounts again after the next login and opens the page in the address bar.
+      window.history.replaceState(null, "", "/");
       setAuth({ status: "loggedOut" });
     },
     setUser: (user) => setAuth({ status: "loggedIn", user }),
@@ -79,7 +80,6 @@ export default function App() {
       <Routes>
         <Route element={<Layout context={context} />}>
           <Route index element={<TodayPage />} />
-          <Route path="recipes" element={<RecipesPage />} />
           <Route path="progress" element={<ProgressPage />} />
           <Route path="workout" element={<WorkoutPage />} />
           <Route path="settings" element={<SettingsPage />} />

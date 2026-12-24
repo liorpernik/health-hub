@@ -17,7 +17,7 @@ that plans it with you in a chat.
 | Shared foods: Tzameret import (~2,800 plain foods and Israeli products) | done |
 | Search: every word matches, results ranked; OpenFoodFacts search by name on a tap | done |
 | Barcode scanning: camera or typed, looked up in OpenFoodFacts; pre-filled form when it has no nutrition facts | done |
-| Recipes: build from foods and other recipes, edit, delete; macros per portion | done |
+| Recipes: build from foods and other recipes, edit, delete, all in the recipe picker on Today; macros per portion | done |
 | Accounts: register, log in with username or email (JWT, 30 days), log out | done |
 | Today: log foods and recipes to breakfast/lunch/dinner/snack, totals per meal and day | done |
 | Daily protein/carbs/fat targets (calories calculated), shown as rings on Today | done |

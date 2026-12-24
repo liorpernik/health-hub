@@ -1,20 +1,7 @@
 import { formatGrams } from "../format";
 import type { Macros } from "../types";
 
-// Small building blocks for cards (RecipeCard) and lists (FoodPicker).
-
-const AVATAR_TONES = ["green", "orange", "blue", "pink", "yellow"];
-
-// The first letter in a colored square; the same name always gets the same color.
-export function Avatar({ name }: { name: string }) {
-  let sum = 0;
-  for (const char of name) sum += char.codePointAt(0) ?? 0;
-  return (
-    <span className={`avatar ${AVATAR_TONES[sum % AVATAR_TONES.length]}`} aria-hidden="true">
-      {name.charAt(0)}
-    </span>
-  );
-}
+// Small building blocks shared by the pickers, Today and the meal assistant.
 
 export function MacroChips({ macros }: { macros: Macros }) {
   return (
