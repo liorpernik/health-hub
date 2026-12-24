@@ -7,6 +7,12 @@ that plans it with you in a chat.
 
 **Stack:** FastAPI · SQLAlchemy 2.0 · Alembic · PostgreSQL 17 · React + Vite + TypeScript · Docker Compose
 
+## Screenshots
+
+| Today | Meal assistant | Workout assistant | Exercise |
+|---|---|---|---|
+| <img src="docs/screenshots/today.png" width="200" alt="Today: calorie and macro rings, meal tabs and the foods logged to dinner"> | <img src="docs/screenshots/meal-assistant.png" width="200" alt="The meal assistant: a Hebrew breakfast request and the suggested meal card with a Log button"> | <img src="docs/screenshots/workout-assistant.png" width="200" alt="The workout assistant: a request and the routine card with Changes A and New labels"> | <img src="docs/screenshots/workout-exercise.png" width="200" alt="An exercise's photo, muscles and how-to steps"> |
+
 ## Status
 
 | Feature | State |
@@ -32,7 +38,7 @@ that plans it with you in a chat.
 | Exercise picker: search by name and/or browse by muscle | done |
 | Label photo: an AI reads a nutrition label into the "Add a food" form; you check and save | done |
 | Meal assistant: a chat on Today suggests a meal from the food database that fits what's left of the day; ask for changes, adjust the grams, log it | done |
-| Workout assistant: a chat that asks about your goal and builds or changes a whole routine from the exercise library, until you save it | backend done; app screen next |
+| Workout assistant: a chat that asks about your goal and builds or changes a whole routine from the exercise library, until you save it | done |
 
 ## Run with Docker (recommended)
 
