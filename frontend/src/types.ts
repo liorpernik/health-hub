@@ -194,6 +194,32 @@ export type MealRequest = {
   feedback?: string[];
 };
 
+// ---------- Workout assistant (backend/workout_assistant.py) ----------
+
+// Matches ExerciseBrief: an exercise without instructions and photos, to keep the chat's answers small.
+export type ExerciseBrief = Pick<Exercise, "id" | "name" | "muscle" | "mechanic" | "equipment" | "category">;
+
+// Matches DraftLine: one line of a proposed workout. The name comes from the database, never from the model.
+export type RoutineDraftLine = { exercise: ExerciseBrief; sets: number; min_reps: number; max_reps: number };
+
+// Matches DraftWorkout. workout_id null: a new workout; a number: changes to that saved workout.
+export type RoutineDraftWorkout = { workout_id: number | null; name: string; exercises: RoutineDraftLine[] };
+
+// Matches RoutineDraft: the whole routine the assistant proposes. Nothing is saved until you tap Save.
+export type RoutineDraft = { workouts: RoutineDraftWorkout[] };
+
+// Matches WorkoutChatReply. draft null: the routine didn't change (a question or an explanation).
+export type WorkoutChatReply = { text: string; draft: RoutineDraft | null };
+
+// Matches ChatTurn: one bubble of the chat, sent back with every message (the server remembers nothing).
+export type ChatTurn = { role: "user" | "assistant"; text: string };
+
+// Matches RoutineIn: the draft as it's sent back, with exercise_id on each line instead of the exercise.
+export type RoutineInput = { workouts: (WorkoutInput & { workout_id: number | null })[] };
+
+// Matches WorkoutChatReq: every turn so far (starting and ending with the user) and the routine on screen.
+export type WorkoutChatRequest = { turns: ChatTurn[]; draft: RoutineInput | null };
+
 // What App's layout hands to every page (read with useOutletContext).
 // `setUser` replaces the logged-in user after a change, e.g. new targets.
 export type LayoutContext = { user: User; logOut: () => void; setUser: (user: User) => void };

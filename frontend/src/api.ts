@@ -17,6 +17,8 @@ import type {
   User,
   WeightEntry,
   Workout,
+  WorkoutChatReply,
+  WorkoutChatRequest,
   WorkoutInput,
 } from "./types";
 
@@ -296,4 +298,13 @@ export function deleteLogEntry(id: number): Promise<void> {
 // 422: no usable answer, try rephrasing; 502: the assistant is down.
 export function suggestMeal(body: MealRequest): Promise<MealSuggestion> {
   return request("/api/assistant/meal", { method: "POST", body: JSON.stringify(body) });
+}
+
+// ---------- Workout assistant ----------
+
+// One reply in the routine chat: text, plus the changed routine (draft) or null if it didn't change.
+// Nothing is saved. 404/409/422 for a draft that no longer fits your workouts (Claude isn't asked);
+// 422 for no usable answer; 502: the assistant is down.
+export function chatWorkout(body: WorkoutChatRequest): Promise<WorkoutChatReply> {
+  return request("/api/assistant/workout", { method: "POST", body: JSON.stringify(body) });
 }
