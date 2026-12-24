@@ -86,7 +86,7 @@ In `/docs`, click **Authorize** and log in to try them.
 | GET | `/api/log?day=YYYY-MM-DD` | – | `DayLog`: that day's entries, `slot_totals` and `total` |
 | GET | `/api/log/summary?start=…&end=…` | – | `list[DaySummary]`: each logged day's total (at most 62 days), for the Progress calendar |
 | PATCH | `/api/log/{id}` | `LogEntryUpdate` (slot and/or amount) | `LogEntryOut` |
-| DELETE | `/api/log/{id}` | – | 204 |
+| DELETE | `/api/log/{id}` | – | 204; also deletes its recipe if that was archived and nothing else uses it |
 | POST | `/api/foods` | `FoodItemCreate` | `FoodItemOut`, 201 |
 | GET | `/api/foods` | – | `list[FoodItemOut]`: your own foods, by name |
 | GET | `/api/foods/search?query=` | – | `list[FoodItemOut]`: yours + shared whose name contains every word of `query`; yours first, then names starting with the first word, then shorter names; at most 20 |
@@ -102,7 +102,7 @@ In `/docs`, click **Authorize** and log in to try them.
 | GET | `/api/recipes/{id}` | – | `RecipeOut` (deleted ones too, for old logs) |
 | POST | `/api/recipes` | `RecipeCreate` | `RecipeOut`, 201 |
 | PATCH | `/api/recipes/{id}` | `RecipeUpdate` (`components` replaces the whole list) | `RecipeOut` |
-| DELETE | `/api/recipes/{id}` | – | 204; archives it (`archived_at`), never deletes |
+| DELETE | `/api/recipes/{id}` | – | 204; archives it (`archived_at`) if a log entry or another recipe uses it, otherwise deletes it |
 | GET | `/api/exercises/search?query=&muscle=` | – | `list[ExerciseOut]`, at most 50; needs `query`, `muscle` or both (422 otherwise). With `query`: every word matches, names starting with the first word first, then shorter names. With only `muscle`: strength first, then compound, then by name |
 | GET | `/api/exercises/{id}` | – | `ExerciseOut`: muscles, mechanic, equipment, instructions (one step per line), `images` (paths in free-exercise-db), category |
 | GET | `/api/exercises/{id}/replacements` | – | `list[ExerciseOut]`, at most 15: same muscle and category, not itself; same mechanic first, then sharing a secondary muscle, then by name |
