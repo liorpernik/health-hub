@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { fetchWorkouts } from "../api";
 import { EditButton } from "../components/CardParts";
 import ExerciseSheet from "../components/ExerciseSheet";
+import WorkoutAssistantSheet from "../components/WorkoutAssistantSheet";
 import WorkoutSheet from "../components/WorkoutSheet";
 import type { Exercise, Workout } from "../types";
 import { formatSetsReps, groupByMuscle } from "../workouts";
@@ -18,6 +19,8 @@ export default function WorkoutPage() {
   // Count how many times each sheet was opened. Used as its key, so each opening starts fresh.
   const [exerciseOpenings, setExerciseOpenings] = useState(0);
   const [sheetOpenings, setSheetOpenings] = useState(0);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantOpenings, setAssistantOpenings] = useState(0); // a new key each time: closing forgets the chat
 
   useEffect(() => {
     // Ignore a response that arrives after this effect was cleaned up.
@@ -48,6 +51,20 @@ export default function WorkoutPage() {
   async function handleSaved(saved?: Workout) {
     setSheet({ mode: "closed" });
     setSelectedId(saved?.id ?? null);
+    try {
+      setWorkouts(await fetchWorkouts());
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Could not load workouts");
+    }
+  }
+
+  function openAssistant() {
+    setAssistantOpenings((count) => count + 1);
+    setAssistantOpen(true);
+  }
+
+  // The assistant saved one or more workouts: show them, and keep the chat open on "Saved ✓".
+  async function reloadWorkouts() {
     try {
       setWorkouts(await fetchWorkouts());
     } catch (error) {
@@ -94,7 +111,7 @@ export default function WorkoutPage() {
       {workouts?.length === 0 && (
         <div className="empty">
           <p className="empty-title">No workouts yet</p>
-          <p>Tap + to build your first workout.</p>
+          <p>Tap + to build your first workout, or the chat button to plan one with the assistant.</p>
         </div>
       )}
 
@@ -127,6 +144,18 @@ export default function WorkoutPage() {
         </>
       )}
 
+      {/* Above the +: plan or change the routine in a chat. Round with a chat icon, like Today's meal ideas. */}
+      <button
+        type="button"
+        className="fab assistant-fab fab-upper"
+        onClick={openAssistant}
+        aria-label="Plan with the assistant"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 5h16v11H9l-5 4V5Z" />
+          <path d="M8 9.5h8M8 12.5h5" />
+        </svg>
+      </button>
       <button type="button" className="fab" onClick={() => openSheet({ mode: "add" })} aria-label="New workout">
         +
       </button>
@@ -143,6 +172,13 @@ export default function WorkoutPage() {
         workout={sheet.mode === "edit" ? sheet.workout : undefined}
         onClose={() => setSheet({ mode: "closed" })}
         onSaved={handleSaved}
+      />
+      <WorkoutAssistantSheet
+        key={`assistant-${assistantOpenings}`}
+        open={assistantOpen}
+        workouts={workouts ?? []}
+        onSaved={reloadWorkouts}
+        onClose={() => setAssistantOpen(false)}
       />
     </>
   );

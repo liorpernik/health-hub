@@ -1805,3 +1805,48 @@ textarea::placeholder {
   font-weight: 700;
   color: var(--accent-strong);
 }
+
+/* Workout assistant: the same chat sheet, with the model's words in bubbles and a routine card */
+
+/* A second floating button, stacked above the + on the Workout page */
+.fab-upper {
+  bottom: calc(84px + 72px + env(safe-area-inset-bottom));
+}
+
+.thread-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bubble.assistant {
+  align-self: flex-start;
+  border-bottom-left-radius: 6px;
+  background: var(--surface-muted);
+  color: var(--text-strong);
+  white-space: pre-wrap; /* the model's replies can have line breaks and short lists */
+}
+
+.draft-workout + .draft-workout {
+  margin-top: 6px;
+}
+
+.draft-workout-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 4px;
+}
+
+.draft-workout-name {
+  font-weight: 700;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.draft-workout-label {
+  flex-shrink: 0;
+  font-size: 0.85rem;
+  color: var(--text);
+}
