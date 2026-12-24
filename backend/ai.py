@@ -8,7 +8,8 @@ from fastapi import Depends
 @lru_cache
 def get_ai_client() -> Anthropic:
     """One Claude client for the whole app, made the first time an endpoint needs it.
-     tests and CI have no key: they replace this dependency
+
+    Not made on import, because tests and CI have no key: they replace this dependency
     with a fake, so no test ever calls the real API.
     """
     return Anthropic()
