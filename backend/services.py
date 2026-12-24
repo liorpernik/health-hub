@@ -47,7 +47,9 @@ def search_foods(db: Session, user_id: int, query: str, limit: int = 50) -> list
         )
         .order_by(
             FoodItem.user_id.is_(None),  # your own foods first (False sorts before True)
-            FoodItem.name.ilike(f"{like_escape(words[0])}%", escape="\\").desc(),  # then names that start with the first word
+            FoodItem.name.ilike(
+                f"{like_escape(words[0])}%", escape="\\"
+            ).desc(),  # then names that start with the first word
             func.length(FoodItem.name),  # then shorter names: the plain food before its variants
             FoodItem.name,  # then alphabetical, so equal results keep a stable order
         )
@@ -130,7 +132,9 @@ def search_exercises(db: Session, query: str | None, muscle: Muscle | None, limi
         words = query.split()
         word_matches = [Exercise.name.ilike(f"%{like_escape(word)}%", escape="\\") for word in words]
         stmt = stmt.where(*word_matches).order_by(
-            Exercise.name.ilike(f"{like_escape(words[0])}%", escape="\\").desc(),  # names that start with the first word
+            Exercise.name.ilike(
+                f"{like_escape(words[0])}%", escape="\\"
+            ).desc(),  # names that start with the first word
             func.length(Exercise.name),  # then shorter names: the plain exercise before its variants
         )
     else:
@@ -162,7 +166,7 @@ def get_replacements(db: Session, exercise_id: int, limit: int = 15) -> list[Exe
 
 
 def list_workouts(db: Session, user_id: int) -> list[WorkoutOut]:
-    """Your workouts. Ids grow as workouts are created, so this is creation order (A before B)."""
+    """List all user workouts"""
     stmt = select(Workout).where(Workout.user_id == user_id).order_by(Workout.id)
     return [WorkoutOut.model_validate(workout) for workout in db.scalars(stmt)]
 
@@ -202,11 +206,7 @@ def name_taken(name: str) -> HTTPException:
 
 
 def commit_workout(db: Session, name: str) -> None:
-    """Commit a created or changed workout. If its name was taken in the meantime, 409 like check_name_free.
-
-    Two saves at once (a double tap) can both pass check_name_free before either is saved; the unique
-    index then rejects the second. Any other database error is a real bug and raises as usual.
-    """
+    """Commit a created or changed workout. If its name was taken in the meantime, 409 like check_name_free."""
     try:
         db.commit()
     except IntegrityError as error:

@@ -2,7 +2,8 @@
 
 A personal health web app for daily use on a phone: food logging with macros,
 saved recipes, barcode scanning, reading nutrition labels from a photo, an AI meal assistant that suggests meals fitting
-what's left of the day, and a workout routine with exercise photos and replacement suggestions.
+what's left of the day, and a workout routine with exercise photos, replacement suggestions and an AI assistant
+that plans it with you in a chat.
 
 **Stack:** FastAPI · SQLAlchemy 2.0 · Alembic · PostgreSQL 17 · React + Vite + TypeScript · Docker Compose
 
@@ -31,6 +32,7 @@ what's left of the day, and a workout routine with exercise photos and replaceme
 | Exercise picker: search by name and/or browse by muscle | done |
 | Label photo: an AI reads a nutrition label into the "Add a food" form; you check and save | done |
 | Meal assistant: a chat on Today suggests a meal from the food database that fits what's left of the day; ask for changes, adjust the grams, log it | done |
+| Workout assistant: a chat that asks about your goal and builds or changes a whole routine from the exercise library, until you save it | backend done; app screen next |
 
 ## Run with Docker (recommended)
 
@@ -93,6 +95,7 @@ In `/docs`, click **Authorize** and log in to try them.
 | GET | `/api/foods/openfoodfacts?query=` | – | `list[OpenFoodFactsProduct]` (barcode, name, brand): OpenFoodFacts products sold in Israel, at most 20; nothing saved; 502 when it's down or rate-limiting |
 | POST | `/api/foods/label-scan` | form upload `photo` (JPEG/PNG/WebP, at most 5 MB) | `LabelDraft`: the label read by Claude (Haiku), macros per 100 g (per-serving labels converted), name often ""; nothing saved; 415 not a photo, 413 too big, 422 unreadable or impossible numbers, 502 the AI is down |
 | POST | `/api/assistant/meal` | `MealRequest` (request, day, optional slot; for a change also `previous` and `feedback`, at most 5, oldest first) | `MealSuggestion` (text, items with name, grams and per-100 g macros, total `macros`); nothing logged. 422 for a bad body, no answer, or more than 10 rounds of tool calls; 502 the AI is down |
+| POST | `/api/assistant/workout` | `WorkoutChatReq` (`turns`: every message so far, `{role, text}`, at most 30, starting and ending with the user; optional `draft`: the routine on screen) | `WorkoutChatReply` (`text`; `draft` with exercise names, or `null` if unchanged); nothing saved. 404/409/422 for a draft that no longer fits the database (Claude isn't called); 422 for a bad body, no answer, or more than 10 rounds of tool calls; 502 the AI is down |
 | PATCH | `/api/foods/{id}` | `FoodItemUpdate` (only changed fields) | `FoodItemOut`; 404 if missing or not yours |
 | DELETE | `/api/foods/{id}` | – | 204; 409 if a recipe or a logged day uses it |
 | GET | `/api/recipes` | – | `list[RecipeOut]`: your recipes, not deleted |
@@ -130,6 +133,15 @@ the shared foods are), `get_recipes` and `calc_macros`. It answers by calling
 macros on the card come from the database, never from the model. The server
 keeps no chat history: each change request resends the request, the last
 suggestion and all feedback.
+
+**Workout assistant** ([backend/workout_assistant.py](backend/workout_assistant.py)):
+the same kind of loop, as a chat. Its tools are `get_workouts`,
+`search_exercises`, `get_replacements`, `get_exercise` and `propose_routine`.
+It answers in plain text (a question or an explanation, draft unchanged) or by
+calling `propose_routine` with the whole routine, which `check_routine`
+validates against the database. The phone keeps the conversation and the draft
+and resends them with every message; the server stores nothing. Saving the
+routine uses the normal workout endpoints.
 
 `RecipeOut` includes each component's `macros` (that line's total) and the
 recipe's `per_serving` (all lines ÷ `servings_count`), calculated by the backend.
