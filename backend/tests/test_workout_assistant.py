@@ -1,11 +1,15 @@
 import json
 
+import anthropic
+import httpx
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from ai import get_ai_client
 from assistant import ToolError
 from factories import add_exercise
+from main import app
 from models import AppUser, Workout, WorkoutExercise
 from assistant import MAX_ROUNDS, NoAnswer, TooManyRounds
 from fakes import FakeClaude, last_results, response, text, tool_use
@@ -511,3 +515,144 @@ def test_endless_tool_calls_stop_after_max_rounds(db, user):
         chat(fake, db, user)
 
     assert len(fake.calls) == MAX_ROUNDS
+
+
+# ---------- the endpoint: POST /api/assistant/workout ----------
+
+
+def use_fake_claude(*responses):
+    """Makes the route get a FakeClaude instead of the real client (the client fixture clears overrides)."""
+    fake = FakeClaude(responses)
+    app.dependency_overrides[get_ai_client] = lambda: fake
+    return fake
+
+
+def send(client, body=None):
+    return client.post("/api/assistant/workout", json=body or {"turns": turns("user")})
+
+
+def test_endpoint_returns_the_reply_and_the_draft(client, squat):
+    # Purpose: the phone gets the text and the draft with names from the database, as JSON.
+    proposal = {"text": "A leg day.", "workouts": [workout("Legs", lines=[line(squat.id, 3, 6, 8)])]}
+    use_fake_claude(response("tool_use", tool_use("propose_routine", proposal)))
+
+    res = send(client)
+
+    assert res.status_code == 200
+    assert res.json() == {
+        "text": "A leg day.",
+        "draft": {
+            "workouts": [
+                {
+                    "workout_id": None,
+                    "name": "Legs",
+                    "exercises": [
+                        {
+                            "exercise": {
+                                "id": squat.id,
+                                "name": "Barbell Squat",
+                                "muscle": "quadriceps",
+                                "equipment": "barbell",
+                                "mechanic": "compound",
+                                "category": "strength",
+                            },
+                            "sets": 3,
+                            "min_reps": 6,
+                            "max_reps": 8,
+                        }
+                    ],
+                }
+            ]
+        },
+    }
+
+
+def test_a_text_reply_has_no_draft(client):
+    # Purpose: null tells the phone to keep the routine it shows.
+    use_fake_claude(response("end_turn", text("How many days a week?")))
+
+    assert send(client).json() == {"text": "How many days a week?", "draft": None}
+
+
+def test_the_whole_conversation_and_the_draft_reach_claude(client, squat):
+    # Purpose: the server remembers nothing, so every turn and the routine on screen must reach the model.
+    fake = use_fake_claude(response("end_turn", text("Done.")))
+    draft = {"workouts": [workout("Legs", lines=[line(squat.id)])]}
+    body = {"turns": turns("user", "assistant", "user"), "draft": draft}
+
+    assert send(client, body).status_code == 200
+
+    messages = fake.calls[0]["messages"]
+    assert [m["role"] for m in messages] == ["user", "assistant", "user"]
+    assert messages[1]["content"] == "assistant 1"
+    assert f"- Legs (new): [{squat.id}] Barbell Squat 3x8-12" in messages[2]["content"]
+
+
+@pytest.mark.parametrize(
+    ("make_draft", "status"),
+    [
+        (lambda squat, other: workout(lines=[line(999999)]), 422),  # an exercise that no longer exists
+        (lambda squat, other: workout(workout_id=other.id, lines=[line(squat.id)]), 404),  # someone else's workout
+    ],
+)
+def test_a_stale_or_tampered_draft_never_calls_claude(client, db, squat, other_user, make_draft, status):
+    # Purpose: the phone's draft is checked before any paid call, with check_routine's own status.
+    others = add_workout(db, other_user.id, "Theirs")
+    fake = use_fake_claude()
+
+    res = send(client, {"turns": turns("user"), "draft": {"workouts": [make_draft(squat, others)]}})
+
+    assert res.status_code == status
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"turns": []},  # nothing to answer
+        {"turns": turns("user", "assistant")},  # doesn't end with the user's new message
+        {"turns": [{"role": "user", "text": "x" * 501}]},  # too long: every character costs tokens
+        {"turns": turns("user"), "draft": {"workouts": []}},  # a draft with no workouts
+    ],
+)
+def test_bad_body_is_422_and_never_calls_claude(client, body):
+    # Purpose: FastAPI rejects a bad body before the route runs, so no money is spent on it.
+    fake = use_fake_claude()
+
+    res = client.post("/api/assistant/workout", json=body)
+
+    assert res.status_code == 422
+    assert fake.calls == []
+
+
+def test_anthropic_down_is_502(client):
+    # Purpose: an outside failure says so instead of crashing (500).
+    down = anthropic.APIConnectionError(request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
+    use_fake_claude(down)
+
+    res = send(client)
+
+    assert res.status_code == 502
+    assert res.json()["detail"] == "The workout assistant is unavailable, try again later"
+
+
+def test_no_answer_is_422(client):
+    # Purpose: a refusal or cut-off answer reaches the phone as a message, not a 500.
+    use_fake_claude(response("refusal"))
+
+    assert send(client).status_code == 422
+
+
+def test_too_many_rounds_is_422(client):
+    # Purpose: an endless tool loop ends with a message, not a 500.
+    use_fake_claude(*[response("tool_use", tool_use("get_workouts", {}))] * MAX_ROUNDS)
+
+    assert send(client).status_code == 422
+
+
+def test_endpoint_needs_login(anon_client):
+    # Purpose: only logged-in users can use the AI, so strangers can't spend it.
+    fake = use_fake_claude()
+
+    assert send(anon_client).status_code == 401
+    assert fake.calls == []

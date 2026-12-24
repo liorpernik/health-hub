@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from ai import AiDep
 from assistant import MealRequest, MealSuggestion, NoAnswer, TooManyRounds, first_message, suggest_meal
 from auth import create_access_token, get_current_user_id, hash_password, verify_password
+from workout_assistant import WorkoutChatReq, WorkoutChatReply, chat_workout, check_routine, to_messages
 from db import get_db
 from models import (
     AppUser,
@@ -688,7 +689,7 @@ def scan_label(photo: UploadFile, client: AiDep):
         )
 
 
-# ---------- Meal assistant ----------
+# ---------- Assistants ----------
 
 
 @app.post("/api/assistant/meal", response_model=MealSuggestion)
@@ -699,5 +700,18 @@ def suggest(body: MealRequest, client: AiDep, db: SessionDep, user_id: CurrentUs
         raise HTTPException(status_code=502, detail="The meal assistant is unavailable, try again later")
     except NoAnswer:
         raise HTTPException(status_code=422, detail="The assistant couldn't suggest a meal, try rephrasing")
+    except TooManyRounds:
+        raise HTTPException(status_code=422, detail="The assistant took too long to think")
+
+
+@app.post("/api/assistant/workout", response_model=WorkoutChatReply)
+def workout_chat(body: WorkoutChatReq, client: AiDep, db: SessionDep, user_id: CurrentUserId):
+    try:
+        draft = check_routine(db, user_id, body.draft) if body.draft is not None else None
+        return chat_workout(client, db, user_id, to_messages(body.turns, draft))
+    except anthropic.APIError:
+        raise HTTPException(status_code=502, detail="The workout assistant is unavailable, try again later")
+    except NoAnswer:
+        raise HTTPException(status_code=422, detail="The assistant couldn't respond, try rephrasing")
     except TooManyRounds:
         raise HTTPException(status_code=422, detail="The assistant took too long to think")
