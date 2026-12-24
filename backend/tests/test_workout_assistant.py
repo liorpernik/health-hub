@@ -14,6 +14,8 @@ from models import AppUser, Workout, WorkoutExercise
 from assistant import MAX_ROUNDS, NoAnswer, TooManyRounds
 from fakes import FakeClaude, last_results, response, text, tool_use
 from workout_assistant import (
+    MAX_ASSISTANT_TEXT,
+    MAX_NOTE_TEXT,
     TOOLS,
     ChatTurn,
     ProposeRoutineInput,
@@ -90,6 +92,13 @@ def test_a_proposal_needs_text(text):
     # Purpose: every proposal comes with a note for the user, never an empty bubble.
     with pytest.raises(ValidationError, match="text"):
         ProposeRoutineInput.model_validate({"text": text, "workouts": [workout()]})
+
+
+def test_a_proposals_note_has_a_length_limit():
+    # Purpose: the note becomes an assistant turn the phone sends back; a capped note can never make that a 422.
+    ProposeRoutineInput.model_validate({"text": "x" * MAX_NOTE_TEXT, "workouts": [workout()]})
+    with pytest.raises(ValidationError, match=f"at most {MAX_NOTE_TEXT} characters"):
+        ProposeRoutineInput.model_validate({"text": "x" * (MAX_NOTE_TEXT + 1), "workouts": [workout()]})
 
 
 # ---------- check_routine: what only the database can tell ----------
@@ -498,6 +507,50 @@ def test_a_bad_proposal_goes_back_to_the_model_to_fix(db, user, squat):
     assert reply.draft.workouts[0].name == "Legs 2"
 
 
+@pytest.mark.parametrize("blocks", [(), (text("  \n "),)])
+def test_an_empty_reply_is_no_answer(db, user, blocks):
+    # Purpose: a blank reply would be sent back as a blank turn, and every later message would be a 422.
+    fake = FakeClaude([response("end_turn", *blocks)])
+
+    with pytest.raises(NoAnswer):
+        chat(fake, db, user)
+
+
+@pytest.mark.parametrize("length", [MAX_ASSISTANT_TEXT + 1, MAX_ASSISTANT_TEXT + 1000])
+def test_a_too_long_reply_is_cut_to_fit_a_turn(db, user, length):
+    # Purpose: the reply is sent back as an assistant turn, so it must fit ChatTurn's limit, or the chat is stuck.
+    fake = FakeClaude([response("end_turn", text("x" * length))])
+
+    reply = chat(fake, db, user)
+
+    assert len(reply.text) == MAX_ASSISTANT_TEXT
+    assert reply.text.endswith("…")
+    ChatTurn.model_validate({"role": "assistant", "text": reply.text})  # the phone can send it back
+
+
+def test_a_reply_at_the_limit_is_not_cut(db, user):
+    # Purpose: only replies over the limit are cut; one that fits comes back exactly as written.
+    fake = FakeClaude([response("end_turn", text("x" * MAX_ASSISTANT_TEXT))])
+
+    assert chat(fake, db, user).text == "x" * MAX_ASSISTANT_TEXT
+
+
+def test_a_too_long_note_goes_back_to_the_model_to_shorten(db, user, squat):
+    # Purpose: a proposal's note over the limit isn't cut; the model gets a tool error and writes a shorter one.
+    workouts = [workout(lines=[line(squat.id)])]
+    fake = FakeClaude([
+        response("tool_use", tool_use("propose_routine", {"text": "x" * (MAX_NOTE_TEXT + 1), "workouts": workouts})),
+        response("tool_use", tool_use("propose_routine", {"text": "Short.", "workouts": workouts})),
+    ])
+
+    reply = chat(fake, db, user)
+
+    [error] = last_results(fake.calls[1])
+    assert error["is_error"] is True
+    assert f"at most {MAX_NOTE_TEXT} characters" in error["content"]
+    assert reply.text == "Short."
+
+
 @pytest.mark.parametrize("stop_reason", ["refusal", "max_tokens"])
 def test_stopping_early_is_no_answer(db, user, stop_reason):
     # Purpose: a refusal or a cut-off reply isn't shown as if it were an answer.
@@ -604,6 +657,27 @@ def test_a_stale_or_tampered_draft_never_calls_claude(client, db, squat, other_u
 
     assert res.status_code == status
     assert fake.calls == []
+
+
+def test_a_draft_whose_new_name_is_now_taken_is_409_and_never_calls_claude(client, db, user, squat):
+    # Purpose: e.g. the user saved "Legs" but the draft still has it as new. The phone must write the new
+    # workout_id into the draft after saving; with that id, the same name is the workout's own and passes.
+    saved = add_workout(db, user.id, "Legs")
+    fake = use_fake_claude(response("end_turn", text("Ok.")))
+
+    stale = send(client, {"turns": turns("user"), "draft": {"workouts": [workout("Legs", lines=[line(squat.id)])]}})
+    assert stale.status_code == 409
+    assert fake.calls == []
+
+    updated = {"workouts": [workout("Legs", saved.id, [line(squat.id)])]}
+    assert send(client, {"turns": turns("user"), "draft": updated}).status_code == 200
+
+
+def test_an_empty_reply_is_422(client):
+    # Purpose: the phone shows "try rephrasing" instead of storing a blank bubble that would block the chat.
+    use_fake_claude(response("end_turn"))
+
+    assert send(client).status_code == 422
 
 
 @pytest.mark.parametrize(

@@ -67,9 +67,13 @@ class RoutineIn(BaseModel):
         return workouts
 
 
+MAX_NOTE_TEXT = 500  # the note with a proposal: "one or two sentences", with room to spare
+
+
 class ProposeRoutineInput(RoutineIn):
     text: str = Field(
         pattern=r"\S",
+        max_length=MAX_NOTE_TEXT,  # longer is a ToolError, so the model shortens it and tries again
         description="One or two sentences for the user on what you built or changed and why. "
         "The app shows the workouts, so don't list them.",
     )
@@ -202,7 +206,8 @@ TOOLS = [
         "Show the user a new or changed routine. Call it whenever the routine changes, with every workout "
         "the routine should have after the change (workouts you leave out stay as they are). Give workout_id "
         "for a saved workout you change, and leave it out for a new one. Each exercise_id must come from "
-        "search_exercises, get_replacements or get_workouts. It ends your turn; the app shows the workouts.",
+        "search_exercises, get_replacements or get_workouts. Call it alone, as your last call, and put "
+        "everything you want to tell the user in text: it ends your turn, and the app shows the workouts.",
         ProposeRoutineInput,
     ),
 ]
@@ -333,7 +338,13 @@ def chat_workout(client: Anthropic, db: Session, user_id: int, messages: list[di
         )
         if resp.stop_reason == "end_turn":
             # A question or an explanation.
-            text = "".join(b.text for b in resp.content if b.type == "text")
+            text = "".join(b.text for b in resp.content if b.type == "text").strip()
+            if not text:
+                # A blank reply would break the next send.
+                raise NoAnswer("The assistant ended without saying anything.")
+            if len(text) > MAX_ASSISTANT_TEXT:
+                # ChatTurn rejects text over MAX_ASSISTANT_TEXT. Cut the extra text.
+                text = text[: MAX_ASSISTANT_TEXT - 1] + "…"
             return WorkoutChatReply(text=text, draft=None)  # the model didn't change the draft this turn
         if resp.stop_reason != "tool_use":
             # refusal or max_tokens
